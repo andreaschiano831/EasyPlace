@@ -1,21 +1,10 @@
 {
-  "name": "salapro",
+  "name": "sala-pro",
   "private": true,
-  "version": "2.0.0",
-  "type": "module",
-  "description": "SalaPro — App professionale per la gestione sala ristorante/club",
+  "description": "Sala Pro — gestione della sala: servizio, tavoli e comande. Sito statico + API su Vercel, database Supabase.",
   "scripts": {
-    "dev": "vite",
-    "build": "vite build",
-    "preview": "vite preview"
-  },
-  "dependencies": {
-    "react": "^18.3.1",
-    "react-dom": "^18.3.1"
-  },
-  "devDependencies": {
-    "@vitejs/plugin-react": "^4.3.1",
-    "vite": "^5.4.2",
-    "vite-plugin-pwa": "^0.20.5"
+    "sql": "node scripts/sql.mjs",
+    "test": "node tests/smoke.mjs",
+    "test:sql": "bash tests/sql.sh"
   }
 }

@@ -1,0 +1,170 @@
+/* ═══ SALA PRO — veste «Maison» ═══
+   Un ricettario professionale: carta, inchiostro, filetti sottili e numeri da carta del menu.
+   Vale per la home e per tutti i moduli (si carica dopo il loro CSS e dopo /core/temi.css).
+   Cambia solo forma, tipografia e profondità: i colori restano quelli del tema scelto. */
+
+:root{
+  --r-xl:22px;--r-l:18px;--r-m:14px;--r-s:11px;
+  --hair:rgba(var(--tint-rgb),.09);--hair2:rgba(var(--tint-rgb),.14);
+  --lift:0 1px 2px rgba(var(--shadow-rgb),.05),0 6px 16px -12px rgba(var(--shadow-rgb),.18);
+  --float:0 18px 40px -22px rgba(var(--shadow-rgb),.42);
+  --tabnum:"tnum" 1,"lnum" 1;
+  /* i numeri: cifre tabellari del sans, più pulite del monospazio (lo scontrino d'accesso resta a macchina) */
+  --mono:'DM Sans',system-ui,sans-serif;
+}
+.ticket{font-family:'JetBrains Mono',ui-monospace,Menlo,monospace}
+/* nei temi chiari le superfici sono carta piena: niente vetro, niente riflessi */
+html:not([data-tema=ebano]):not([data-tema=bordeaux]):not([data-tema=ottanio]){
+  --line:var(--hair);--glass:var(--card);--glass-hi:var(--card);--sh:var(--lift);
+}
+
+body{font-feature-settings:var(--tabnum);text-rendering:optimizeLegibility}
+/* fondo calmo: una luce appena accennata in alto, poi carta */
+body::before{background:linear-gradient(180deg,var(--gA) 0,var(--bg) 340px,var(--bg) 100%)}
+
+/* ── tipografia ── */
+.fd{font-weight:500;letter-spacing:-.018em}
+.ttl h1{font-weight:500;letter-spacing:-.022em;font-size:clamp(2.15rem,7vw,2.75rem)}
+.h2{font-family:var(--serif);font-weight:500;font-size:1.7rem;letter-spacing:-.015em;color:var(--ink)}
+.h3{font-weight:600;letter-spacing:.2em;color:var(--smoke)}
+.eyb{color:var(--caramel-ink);letter-spacing:.2em}
+.eyb::before{width:6px;height:6px;box-shadow:none;background:var(--olive2)}
+.lead{color:var(--smoke)}
+
+/* ── testata ── */
+.top{background:rgba(var(--bg-rgb),.86);border-bottom:1px solid var(--hair)}
+.icb{background:var(--card);border:1px solid var(--hair2);box-shadow:none}
+.icb.sm{background:rgba(var(--tint-rgb),.06);border:0}
+
+/* ── barra in basso: la pillola scura del ricettario, più sottile ── */
+.tabbar{box-shadow:0 18px 40px -20px rgba(var(--shadow-rgb),.7),0 0 0 1px rgba(var(--on-dark-rgb),.07) inset}
+.tabbar button.on{background:rgba(var(--on-dark-rgb),.11)}
+
+/* ── il riquadro scuro in cima (riepilogo) ── */
+.sum{border-radius:var(--r-xl);background:linear-gradient(160deg,var(--hero-a),var(--hero-b));box-shadow:inset 0 0 0 1px rgba(var(--caramel-rgb),.26),var(--float)}
+.sum h2{font-weight:500;letter-spacing:-.02em}
+.ring{background:conic-gradient(var(--lime2) calc(var(--p)*1%),rgba(var(--on-dark-rgb),.12) 0)}
+.ring::before{inset:5px}
+
+/* ── pannelli: carta piena e filetto ── */
+.panel{border-radius:var(--r-l);background:var(--card);border:1px solid var(--hair);box-shadow:var(--lift)}
+.phi{background:rgba(var(--tint-rgb),.055);box-shadow:none;border-radius:var(--r-s)}
+.pht b{letter-spacing:-.01em}
+.prow,.need{border-top-color:var(--hair)}
+
+/* ── chip, segmenti, pulsanti, campi ── */
+.chip{background:var(--card);border-color:var(--hair2);box-shadow:none}
+.chip.on{background:var(--ink);border-color:var(--ink);color:var(--bg)}
+.chip.on em{color:var(--bg)}
+.seg{background:rgba(var(--tint-rgb),.06);border-radius:var(--r-m);padding:3px;gap:2px}
+.seg button{border-radius:var(--r-s);white-space:nowrap}
+.seg button.on{background:var(--card);box-shadow:0 0 0 1px var(--hair),0 2px 6px -3px rgba(var(--shadow-rgb),.25)}
+.btn{border-radius:var(--r-m);background:var(--card);border-color:var(--hair2);box-shadow:none}
+.btn.sm{border-radius:var(--r-s)}
+.btn.pri,.btn.gold{background:var(--olive);border-color:var(--olive);color:var(--on-olive);box-shadow:0 8px 18px -12px rgba(var(--shadow-rgb),.6)}
+.btn.ghost{background:transparent;border-color:transparent}
+.btn.danger-pri{background:var(--rasp);border-color:var(--rasp)}
+.btn.glass{background:rgba(var(--on-dark-rgb),.1);border-color:rgba(var(--on-dark-rgb),.18)}
+.fld input,.fld select,.fld textarea{border-radius:var(--r-s);border-color:var(--hair2)}
+.fld input:focus,.fld select:focus,.fld textarea:focus{border-color:var(--olive2);box-shadow:0 0 0 3px rgba(var(--tint-rgb),.1)}
+.tgl{background:var(--card);border-color:var(--hair)}
+.kpis>div{border-radius:var(--r-m);border-color:var(--hair)}
+.notice{border-radius:var(--r-m)}
+
+/* ── fogli ── */
+.sh{border-radius:var(--r-xl) var(--r-xl) 0 0;background:rgb(var(--sheet-rgb));-webkit-backdrop-filter:none;backdrop-filter:none}
+
+/* ══════════ HOME ══════════ */
+.top-in .kit b{letter-spacing:-.005em}
+.tabs .ink{background:var(--ink)}
+.role,.part{border-color:var(--hair2)}
+.bf{border-radius:var(--r-xl);border-color:var(--hair);box-shadow:var(--lift)}
+.bf-n b{font:500 60px/.9 var(--serif);letter-spacing:-.03em}
+.bf-n span{font-size:21px}
+.bf-ai{border-radius:var(--r-l);background:linear-gradient(160deg,var(--hero-a),var(--hero-b));box-shadow:inset 0 0 0 1px rgba(var(--caramel-rgb),.28),0 12px 26px -18px rgba(var(--shadow-rgb),.7)}
+.bf-rc{background:rgba(var(--lime-rgb),.09);border:1px solid rgba(var(--lime-rgb),.32);color:var(--ink);box-shadow:none}
+.bf-rc svg{color:var(--olive)}
+.bf-g{grid-template-columns:repeat(auto-fill,minmax(min(300px,100%),1fr))}
+.bf-r{min-width:0;border-radius:var(--r-m);background:rgba(var(--tint-rgb),.035)}
+.bf-r:hover{background:var(--card);border-color:var(--hair2)}
+.bf-i{border-radius:var(--r-s);background:color-mix(in srgb,var(--tc) 11%,transparent)}
+@media(max-width:560px){.bf-g{grid-template-columns:minmax(0,1fr)}}
+.station{border-radius:var(--r-xl);background:linear-gradient(160deg,var(--hero-a),var(--hero-b));box-shadow:inset 0 0 0 1px rgba(var(--caramel-rgb),.24),var(--float)}
+.station::before{opacity:.25}
+.station:hover::before{opacity:.45}
+.station .go{border-radius:var(--r-m)}
+.card{border-radius:var(--r-l);border-color:var(--hair)}
+.opt,.thr{border-color:var(--hair)}
+.btn.pri:hover{background:var(--hero-b)}
+
+/* ── firme della veste ── */
+/* il riquadro scuro ha la cornice d'ottone di una carta del menu */
+.sum,.station,.mine{outline:1px solid rgba(var(--caramel-rgb),.34);outline-offset:-7px}
+/* i titoli di sezione hanno il filetto della carta del menu */
+.h3::after{content:"";flex:1;align-self:center;height:1px;background:var(--hair2);order:1;margin:0 2px}
+.h3>:not(:first-child){order:2}
+/* azioni rapide: icona a filo, il colore resta solo come segnale */
+.qk{border-radius:var(--r-l);background:var(--card);border-color:var(--hair);box-shadow:var(--lift)}
+.qi2{background:transparent;border:1px solid color-mix(in srgb,var(--qc) 30%,var(--hair2));border-radius:var(--r-s)}
+.qk.hot::after{box-shadow:none;width:6px;height:6px}
+.bf-i{background:transparent;border:1px solid color-mix(in srgb,var(--tc) 30%,var(--hair2))}
+/* il terminale delle presenze: tasti pieni e sobri */
+.mine{border-radius:var(--r-xl)}
+.term{border-radius:var(--r-l)}
+.tb{border-radius:var(--r-m)}
+.tb.in{background:rgb(var(--on-dark-rgb));color:var(--hero-b);box-shadow:0 12px 24px -16px rgba(0,0,0,.8)}
+.tb.out{background:var(--rasp);color:#fff;box-shadow:0 12px 24px -16px rgba(0,0,0,.8)}
+
+/* riquadro scuro dell'HACCP: stessa cornice; i pulsanti vanno a capo invece di uscire */
+.hst{border-radius:var(--r-xl);outline:1px solid rgba(var(--caramel-rgb),.34);outline-offset:-7px}
+.hst-b{min-width:0}
+.hst-a .btn{max-width:100%;height:auto;min-height:36px;padding-top:7px;padding-bottom:7px;white-space:normal;text-align:left}
+/* l'assistente ha sempre lo stesso tasto */
+.icb.ask{background:var(--card);color:var(--lime3,var(--olive));border-color:var(--hair2)}
+/* posizioni della giacenza: quella scelta diventa il riquadro scuro, il colore resta sull'icona */
+.loc{border-radius:var(--r-l)}
+.loc.on{background:linear-gradient(160deg,var(--hero-a),var(--hero-b));color:var(--on-dark);box-shadow:inset 0 0 0 1px rgba(var(--caramel-rgb),.26),var(--float)}
+.loc.on .li{background:color-mix(in srgb,var(--lc) 30%,transparent);color:#fff}
+.loc.on small{color:rgba(var(--on-dark-rgb),.7)}
+
+/* ══════════ FINESTRE DAL BASSO E SCHERMATE INTERNE ══════════ */
+/* il foglio: intestazione da scheda di ricettario, piede pieno, etichette di sezione con il filetto */
+.sh{box-shadow:0 -1px 0 var(--hair),0 -24px 60px -30px rgba(var(--shadow-rgb),.5)}
+.sh-grip{width:36px;height:4px;background:rgba(var(--tint-rgb),.18)}
+.sh-hd{padding-bottom:14px;margin-bottom:6px;border-bottom:1px solid var(--hair)}
+.sh-hd small{color:var(--caramel-ink);letter-spacing:.2em}
+.sh-hd h2{font-weight:500;letter-spacing:-.018em}
+.sh-x{background:var(--card);border:1px solid var(--hair2);box-shadow:none;top:10px;right:12px}
+/* il tasto chiudi ha la sua fascia: scorrendo, i campi passano sotto e non ci finiscono dietro */
+.sh-grip{margin-bottom:37px}
+.sh-hd{padding-right:0}
+.sh-foot{background:rgb(var(--sheet-rgb));border-top-color:var(--hair)}
+.lbl::after{content:"";flex:1;align-self:center;height:1px;background:var(--hair);order:1}
+.lbl>:not(:first-child){order:2}
+.lbl>span:first-child{color:var(--smoke);letter-spacing:.2em;font-weight:600}
+.lbl>span:first-child{flex:none;white-space:nowrap}
+.lbl::after{min-width:14px}
+.lbl>small{text-align:right;min-width:0}
+.fld>span{color:var(--smoke);font-weight:500;letter-spacing:.01em}
+.fld input::placeholder,.fld textarea::placeholder{color:var(--smoke3)}
+.sheetx{border-radius:var(--r-l);background:var(--card);border-color:var(--hair);box-shadow:var(--lift)}
+.stp{border-radius:var(--r-s);background:var(--card);border-color:var(--hair2)}
+/* stato vuoto: un cartoncino, la frase in corsivo */
+.empty{border-radius:var(--r-l);background:transparent;border:1px dashed var(--hair2)}
+.empty h3{font-weight:500;font-style:italic;letter-spacing:-.01em}
+/* avvisi a scomparsa */
+.toast{border-radius:var(--r-m);box-shadow:inset 0 0 0 1px rgba(var(--on-dark-rgb),.08),var(--float)}
+/* indicatore del food cost: la scritta resta dentro il cerchio */
+.gauge small{max-width:58px;font-size:.5rem;line-height:1.2;letter-spacing:.08em}
+.ring small{letter-spacing:.06em}
+/* timbratura dal telefono: tasto pieno */
+.timbra{background:var(--olive);color:var(--on-olive);box-shadow:0 12px 24px -16px rgba(var(--shadow-rgb),.7);border-radius:var(--r-l)}
+.timbra.out{background:var(--caramel);color:#24170A;box-shadow:0 12px 24px -16px rgba(var(--shadow-rgb),.7)}
+/* accessibilità e dettagli */
+:focus-visible{outline:2px solid var(--olive2);outline-offset:2px}
+::selection{background:rgba(var(--lime-rgb),.28)}
+@media(hover:hover){
+  .qk:hover,.panel.tap:hover,.bf-r:hover{border-color:var(--hair2)}
+  *{scrollbar-width:thin;scrollbar-color:rgba(var(--tint-rgb),.22) transparent}
+}
+.em-ic{background:transparent;border:1px solid var(--hair2);box-shadow:none;border-radius:50%;color:var(--smoke)}

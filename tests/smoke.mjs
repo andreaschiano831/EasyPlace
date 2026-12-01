@@ -1,0 +1,205 @@
+// Prove automatiche dell'interfaccia: la home e il Servizio si aprono senza errori e i flussi principali funzionano.
+// Supabase è finto (tests/mock.js).
+//   npm i playwright && npx playwright install chromium && node tests/smoke.mjs
+//   (CHROME=/percorso/chrome per usare un Chrome già installato; SHOTS=cartella per salvare le schermate)
+import { chromium } from 'playwright';
+import { readFileSync, mkdirSync } from 'node:fs';
+import { join, dirname, extname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
+const MOCK = readFileSync(join(ROOT, 'tests/mock.js'), 'utf8');
+const SHOTS = process.env.SHOTS || '';
+if (SHOTS) mkdirSync(SHOTS, { recursive: true });
+const TYPES = { '.html': 'text/html', '.js': 'application/javascript', '.css': 'text/css', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.svg': 'image/svg+xml', '.png': 'image/png', '.woff2': 'font/woff2' };
+const CSP = JSON.parse(readFileSync(join(ROOT, 'vercel.json'), 'utf8')).headers[0].headers.filter((h) => h.key === 'Content-Security-Policy').map((h) => h.value.replace(/; upgrade-insecure-requests/, ''))[0];
+let fails = 0;
+const ok = (m) => console.log('  ✓ ' + m);
+const ko = (m) => { fails++; console.log('  ✗ ' + m); };
+const browser = await chromium.launch(process.env.CHROME ? { executablePath: process.env.CHROME, args: ['--no-sandbox'] } : {});
+
+async function page(path, opt = {}) {
+  const ctx = await browser.newContext({ viewport: opt.tablet ? { width: 1024, height: 768 } : { width: 390, height: 844 }, isMobile: !opt.tablet, hasTouch: true, deviceScaleFactor: 2 });
+  await ctx.addInitScript((o) => { if (o.seed) window.__SEED = 1; if (o.tema) localStorage.setItem('wl_tema', o.tema); if (o.role) localStorage.setItem('wl_ws:u1', JSON.stringify({ ws: 'boss', role: o.role })); }, opt);
+  const pg = await ctx.newPage(), errs = [];
+  pg.on('pageerror', (e) => errs.push(String(e.message || e)));
+  pg.on('console', (m) => { if (m.type() === 'error' && !/favicon|Failed to load resource/.test(m.text())) errs.push(m.text()); });
+  pg.on('dialog', (d) => d.accept());
+  await pg.route('**/*', async (r) => {
+    const u = r.request().url();
+    if (u.includes('/api/')) return r.fulfill({ contentType: 'application/json', body: '{}' });
+    if (u.endsWith('/config.js')) return r.fulfill({ contentType: 'application/javascript', body: '' });
+    if (u.includes('supabase-js')) return r.fulfill({ contentType: 'application/javascript', body: MOCK });
+    const m = u.match(/^https?:\/\/app\.test(\/[^?#]*)/);
+    if (!m) return r.fulfill({ status: 404, body: '' });
+    const p = m[1].endsWith('/') ? m[1] + 'index.html' : m[1];
+    try { return r.fulfill({ contentType: TYPES[extname(p)] || 'application/octet-stream', headers: extname(p) === '.html' ? { 'Content-Security-Policy': CSP } : {}, body: readFileSync(join(ROOT, p)) }); }
+    catch (e) { return r.fulfill({ status: 404, body: '' }); }
+  });
+  await pg.goto('http://app.test' + path);
+  await pg.waitForTimeout(opt.wait || 1200);
+  return { pg, errs, ctx };
+}
+const shot = async (pg, name, full) => { if (SHOTS) await pg.screenshot({ path: join(SHOTS, name + '.png'), fullPage: !!full }); };
+async function step(name, fn) { try { await fn(); } catch (e) { ko(name + ': ' + String(e.message || e).split('\n')[0]); } }
+
+console.log('Core');
+await step('Home: saluto, moduli, schede di gestione', async () => {
+  const { pg, errs, ctx } = await page('/');
+  const t = await pg.textContent('#app');
+  if (!/Servizio e tavoli/.test(t) || !/Moduli della sala/.test(t)) throw new Error('home incompleta: ' + t.slice(0, 200));
+  if (!/Il mio rango/.test(t)) throw new Error('manca il rango');
+  await shot(pg, '01-home', true);
+  await pg.click('.tab[data-r="sala"]'); await pg.waitForTimeout(400);
+  if (!/Sala demo/.test(await pg.textContent('#main'))) throw new Error('manca la sala demo');
+  await pg.click('#demoOn'); await pg.waitForTimeout(500);
+  if (!/16 tavoli/.test(await pg.textContent('#demoMsg'))) throw new Error('demo non caricata: ' + await pg.textContent('#demoMsg'));
+  await pg.click('.tab[data-r="brigata"]'); await pg.waitForTimeout(300);
+  const ro = await pg.$$eval('#invRole option', (o) => o.map((x) => x.textContent));
+  if (!ro.includes('Maître') || !ro.includes('Sommelier') || !ro.includes('Chef de rang')) throw new Error('ruoli di sala mancanti: ' + ro);
+  if (errs.length) throw new Error(errs[0]);
+  await ctx.close(); ok('Home, sala demo e ruoli di sala');
+});
+
+console.log('Servizio');
+await step('Mappa: tavoli, stati e riepilogo', async () => {
+  const { pg, errs, ctx } = await page('/servizio/', { seed: 1 });
+  const n = await pg.$$eval('.sp-t', (x) => x.length);
+  if (n !== 8) throw new Error('tavoli in sala: ' + n);
+  const st = await pg.$$eval('.sp-t', (x) => x.map((b) => b.className.match(/st-(\w+)/)[1]).sort().join(','));
+  for (const k of ['seduto', 'marcia', 'conto', 'sporco', 'libero', 'attesa']) if (!st.includes(k)) throw new Error('manca lo stato ' + k + ' in ' + st);
+  if (!(await pg.$('.sp-t.urg'))) throw new Error('nessun tavolo urgente (D1 seduto da 14′)');
+  if (!/5 tavoli in sala/.test(await pg.textContent('.sp-hero'))) throw new Error('riepilogo: ' + await pg.textContent('.sp-hero'));
+  await shot(pg, '02-sala-telefono');
+  await pg.click('.sp-zones [data-z]:nth-child(2)'); await pg.waitForTimeout(300);
+  if (await pg.$$eval('.sp-t', (x) => x.length) !== 8) throw new Error('terrazza');
+  if (errs.length) throw new Error(errs[0]);
+  await ctx.close(); ok('Mappa con 7 stati, urgenze, ambienti');
+});
+
+await step('Servizio completo: apri, comanda, marcia, servita, conto, chiudi', async () => {
+  const { pg, errs, ctx } = await page('/servizio/', { seed: 1 });
+  await pg.click('.sp-t:has-text("D2")'); await pg.waitForTimeout(400);
+  if (!/Apri il tavolo D2/.test(await pg.textContent('#sheet'))) throw new Error('foglio apertura');
+  await pg.click('#oC [data-d="1"]'); await pg.click('[data-al="glutine"]'); await pg.fill('#oN', 'Ferraro');
+  await pg.click('#oOk'); await pg.waitForTimeout(600);
+  if (!/Cosa prendono/.test(await pg.textContent('#sheet'))) throw new Error('la carta non si apre dopo l’apertura');
+  if (!/contiene glutine/.test(await pg.textContent('#pL'))) throw new Error('allergene non segnalato in carta');
+  await pg.click('.sp-it:has-text("Acqua minerale")');
+  await pg.click('.sp-it:has-text("Crudo di gamberi")'); await pg.click('.sp-it:has-text("Crudo di gamberi")');
+  await pg.click('.sp-it:has-text("Risotto al limone")');
+  await shot(pg, '03-comanda');
+  if (!/Comanda 4/.test(await pg.textContent('#bSend'))) throw new Error('cestino: ' + await pg.textContent('.sh-foot'));
+  await pg.click('#bFire'); await pg.waitForTimeout(800);
+  const mar = await pg.evaluate(() => window.__MARCIA || []);
+  if (!mar.length || mar[mar.length - 1].p_portata !== 1) throw new Error('marcia 1ª non partita: ' + JSON.stringify(mar));
+  const sh = await pg.textContent('#sheet');
+  if (!/Tavolo D2/.test(sh) || !/Ferraro/.test(sh) || !/Allergie/.test(sh)) throw new Error('foglio del tavolo: ' + sh.slice(0, 200));
+  await shot(pg, '04-tavolo');
+  await pg.click('[data-srv="1"]'); await pg.waitForTimeout(500);
+  await pg.click('[data-mar="2"]'); await pg.waitForTimeout(500);
+  if ((await pg.evaluate(() => window.__MARCIA)).slice(-1)[0].p_portata !== 2) throw new Error('marcia 2ª');
+  await pg.click('#conto'); await pg.waitForTimeout(500);
+  if (!/€ 84/.test(await pg.textContent('.sp-conto'))) throw new Error('conto: ' + await pg.textContent('.sp-conto'));
+  await pg.click('#chiudi'); await pg.waitForTimeout(300);
+  await pg.fill('#cT', '80'); await pg.click('#cOk'); await pg.waitForTimeout(700);
+  if (!(await pg.$('.sp-t.st-sporco:has-text("D2")'))) throw new Error('D2 non è da riapparecchiare');
+  if (!/€ 80/.test(await pg.textContent('.sp-hero'))) throw new Error('incasso: ' + await pg.textContent('.sp-hero'));
+  if (errs.length) throw new Error(errs[0]);
+  await ctx.close(); ok('Apertura con allergie, comanda e marcia, servita, 2ª, conto, chiusura con sconto');
+});
+
+await step('Comande in ordine di urgenza e marcia dalla lista', async () => {
+  const { pg, errs, ctx } = await page('/servizio/#comande', { seed: 1 });
+  const t = await pg.textContent('#main');
+  if (!/Adesso/.test(t) || !/In corso/.test(t) || !/Da riapparecchiare/.test(t)) throw new Error('gruppi: ' + t.slice(0, 300));
+  const first = await pg.textContent('.sp-card .sp-cn b');
+  if (!['D1', 'D6', 'D5'].includes(first.trim())) throw new Error('primo tavolo non urgente: ' + first);
+  await shot(pg, '05-comande', true);
+  await pg.click('[data-fire]'); await pg.waitForTimeout(500);
+  if (!(await pg.evaluate(() => (window.__MARCIA || []).length))) throw new Error('marcia dalla lista');
+  await pg.click('[data-pronto]'); await pg.waitForTimeout(400);
+  if (errs.length) throw new Error(errs[0]);
+  await ctx.close(); ok('Comande: urgenze in cima, marcia e tavolo pronto con un tocco');
+});
+
+await step('Sposta tavolo, fuori carta, togli una riga', async () => {
+  const { pg, errs, ctx } = await page('/servizio/', { seed: 1 });
+  await pg.click('.sp-t:has-text("D3")'); await pg.waitForTimeout(400);
+  await pg.click('#more'); await pg.waitForTimeout(300);
+  await pg.click('#aFc'); await pg.waitForTimeout(300);
+  await pg.fill('#fN', 'Crudo del giorno'); await pg.fill('#fP', '30'); await pg.click('#fOk'); await pg.waitForTimeout(500);
+  if (!/Crudo del giorno/.test(await pg.textContent('#sheet'))) throw new Error('fuori carta');
+  await pg.click('.sp-r:has-text("Crudo del giorno")'); await pg.waitForTimeout(300);
+  await pg.click('#rDel'); await pg.waitForTimeout(500);
+  if (/Crudo del giorno/.test(await pg.textContent('#sheet'))) throw new Error('riga non tolta');
+  await pg.click('#more'); await pg.waitForTimeout(300); await pg.click('#aSp');
+  await pg.click('[data-to]:has-text("D4")'); await pg.waitForTimeout(600);
+  if (!/Tavolo D4/.test(await pg.textContent('#sheet'))) throw new Error('spostamento');
+  if (errs.length) throw new Error(errs[0]);
+  await ctx.close(); ok('Fuori carta, riga tolta, tavolo spostato');
+});
+
+await step('Disegna la sala: trascina, aggiungi tavolo e ambiente', async () => {
+  const { pg, errs, ctx } = await page('/servizio/', { seed: 1, tablet: 1 });
+  await shot(pg, '06-sala-tablet');
+  await pg.click('#editBtn'); await pg.waitForTimeout(300);
+  const b = await pg.$('.sp-t:has-text("D4")'), bb = await b.boundingBox();
+  await pg.mouse.move(bb.x + bb.width / 2, bb.y + bb.height / 2); await pg.mouse.down();
+  await pg.mouse.move(bb.x + bb.width / 2 - 120, bb.y + bb.height / 2 + 90, { steps: 8 }); await pg.mouse.up(); await pg.waitForTimeout(400);
+  const pos = await pg.evaluate(() => window.__POS || []);
+  if (!pos.length) throw new Error('posizione non salvata');
+  await pg.click('#addTav'); await pg.waitForTimeout(300);
+  await pg.fill('#tN', '20'); await pg.click('#tF [data-v="lungo"]'); await pg.click('#tP [data-d="1"]');
+  await shot(pg, '07-nuovo-tavolo');
+  await pg.click('#tOk'); await pg.waitForTimeout(500);
+  if (!(await pg.$('.sp-t:has-text("20")'))) throw new Error('tavolo 20 non aggiunto');
+  await pg.click('#addZona'); await pg.waitForTimeout(300); await pg.fill('#zN', 'Privé'); await pg.click('#zOk'); await pg.waitForTimeout(500);
+  if (!/Privé/.test(await pg.textContent('.sp-zones'))) throw new Error('ambiente');
+  if (errs.length) throw new Error(errs[0]);
+  await ctx.close(); ok('Trascinamento salvato, tavolo e ambiente nuovi');
+});
+
+await step('Carta: lista incollata e voce nuova', async () => {
+  const { pg, errs, ctx } = await page('/servizio/#carta', { seed: 1 });
+  await pg.click('#cImp'); await pg.waitForTimeout(300);
+  await pg.fill('#iT', 'Primi:\nPaccheri al ragù napoletano 22\nGnocchi alla sorrentina € 18,50\nDolci:\nTiramisù ..... 10');
+  await pg.dispatchEvent('#iT', 'input');
+  if (!/Aggiungi 3 voci/.test(await pg.textContent('#iOk'))) throw new Error('lista: ' + await pg.textContent('#iP'));
+  await pg.click('#iOk'); await pg.waitForTimeout(500);
+  const t = await pg.textContent('#main');
+  if (!/Gnocchi alla sorrentina/.test(t) || !/€ 18,5/.test(t) || !/Tiramisù/.test(t)) throw new Error('carta: ' + t.slice(0, 300));
+  await shot(pg, '08-carta', true);
+  if (errs.length) throw new Error(errs[0]);
+  await ctx.close(); ok('Lista incollata con categorie e prezzi');
+});
+
+await step('Tema scuro e commis (niente disegno, niente modifica carta)', async () => {
+  const { pg, errs, ctx } = await page('/servizio/', { seed: 1, tema: 'ebano', role: 'commis' });
+  if (await pg.$('#editBtn')) throw new Error('il commis vede «Disegna»');
+  await shot(pg, '09-sala-ebano');
+  await pg.click('.tabbar [data-t="carta"]'); await pg.waitForTimeout(400);
+  if (await pg.$('#cAdd')) throw new Error('il commis modifica la carta');
+  if (errs.length) throw new Error(errs[0]);
+  await ctx.close(); ok('Permessi del commis e tema Ebano');
+});
+
+await step('Senza rete: la comanda resta sul telefono e parte dopo', async () => {
+  const { pg, errs, ctx } = await page('/servizio/', { seed: 1 });
+  await pg.click('.sp-t:has-text("D12")'); await pg.waitForTimeout(400);
+  await pg.evaluate(() => { window.__OFFLINE = 1; });
+  await pg.click('#addC'); await pg.waitForTimeout(300);
+  await pg.click('.sp-it:has-text("Caffè")'); await pg.click('#bSend'); await pg.waitForTimeout(700);
+  const q = await pg.evaluate(() => Object.keys(localStorage).filter((k) => /wl_outbox/.test(k)).map((k) => JSON.parse(localStorage.getItem(k)).length).reduce((a, b) => a + b, 0));
+  if (q !== 1) throw new Error('coda: ' + q);
+  await pg.evaluate(() => { window.__OFFLINE = 0; window.dispatchEvent(new Event('online')); });
+  await pg.waitForTimeout(1500);
+  const q2 = await pg.evaluate(() => Object.keys(localStorage).filter((k) => /wl_outbox/.test(k)).map((k) => JSON.parse(localStorage.getItem(k)).length).reduce((a, b) => a + b, 0));
+  if (q2 !== 0) throw new Error('coda non svuotata: ' + q2);
+  if (errs.filter((e) => !/Failed to fetch/.test(e)).length) throw new Error(errs[0]);
+  await ctx.close(); ok('Comanda senza rete in coda e inviata al ritorno');
+});
+
+await browser.close();
+console.log(fails ? '\n' + fails + ' prove fallite' : '\nTutto a posto.');
+process.exit(fails ? 1 : 0);
