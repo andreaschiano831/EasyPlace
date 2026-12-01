@@ -1,4 +1,9 @@
 {
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": null,
+  "installCommand": "",
+  "buildCommand": "echo 'Sala Pro: sito statico, nessun build'",
+  "outputDirectory": ".",
   "version": 2,
   "functions": {
     "api/*.js": {
