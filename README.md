@@ -36,7 +36,7 @@ I permessi li applica il database (regole RLS), non solo l'app.
 ### 1. Supabase (progetto nuovo)
 1. Crea un nuovo progetto su supabase.com (meglio in regione UE).
 2. **SQL Editor → New query**: incolla e lancia **`supabase/tutto.sql`** (contiene core, Servizio, Prenotazioni, Cantina, Briefing, eventi, giornata e prestazioni nell'ordine giusto; si può rilanciare; si rigenera con `node scripts/sql.mjs`).
-3. **Project Settings → API**: copia *Project URL* e chiave *anon public*.
+3. **Project Settings → Data API**: copia il *Project URL*. **Project Settings → API Keys → scheda «Legacy API Keys»**: copia la chiave *anon public* (comincia con `eyJ…`). Va bene anche la *Publishable key* (`sb_publishable_…`) della scheda accanto. In alternativa, il tasto **Connect** in alto nella pagina del progetto mostra URL e chiave insieme.
 
 ### 2. Login con Google
 1. Google Cloud Console → *APIs & Services → Credentials* → **OAuth client ID** (*Web application*), redirect URI: `https://<progetto>.supabase.co/auth/v1/callback`.

@@ -58,7 +58,8 @@
     opt = opt || {};
     return S.sb.auth.getSession().then(function (r) {
       var tok = r && r.data && r.data.session ? r.data.session.access_token : C.supabaseAnonKey;
-      var h = { apikey: C.supabaseAnonKey, Authorization: 'Bearer ' + tok, 'Content-Type': 'application/json' };
+      var h = { apikey: C.supabaseAnonKey, 'Content-Type': 'application/json' };
+      if (!/^sb_/.test(tok)) h.Authorization = 'Bearer ' + tok;   // le chiavi nuove (sb_publishable_…) vanno solo in «apikey»
       if (opt.headers) for (var k in opt.headers) h[k] = opt.headers[k];
       return (window.WLNet ? WLNet.fetch : fetch)(C.supabaseUrl + '/rest/v1/' + path, { method: opt.method || 'GET', headers: h, body: opt.body ? JSON.stringify(opt.body) : undefined });
     }).then(function (r) {

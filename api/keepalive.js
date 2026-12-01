@@ -9,7 +9,7 @@ module.exports = async function handler(req, res) {
   if (!SB_URL || !SB_KEY) return res.status(503).json({ ok: false, error: 'SUPABASE_URL / SUPABASE_ANON_KEY non configurate su Vercel' });
   const out = { ok: false, at: new Date().toISOString() };
   try {
-    const r = await fetch(SB_URL + '/rest/v1/rpc/keepalive', { method: 'POST', headers: { apikey: SB_KEY, Authorization: 'Bearer ' + SB_KEY, 'Content-Type': 'application/json' }, body: '{}' });
+    const r = await fetch(SB_URL + '/rest/v1/rpc/keepalive', { method: 'POST', headers: Object.assign({ apikey: SB_KEY, 'Content-Type': 'application/json' }, /^sb_/.test(SB_KEY) ? {} : { Authorization: 'Bearer ' + SB_KEY }), body: '{}' });
     out.status = r.status; out.ok = r.ok;
   } catch (e) { out.error = String(e && e.message || e); }
   return res.status(out.ok ? 200 : 502).json(out);

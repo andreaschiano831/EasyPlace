@@ -30,7 +30,7 @@ module.exports = async function handler(req, res) {
   const giorno = q.giorno && /^\d{4}-\d{2}-\d{2}$/.test(q.giorno) ? q.giorno : null;
   if (!/^sp_[0-9a-f]{64}$/.test(chiave)) return res.status(401).json({ errore: 'Chiave mancante o non valida' });
   try {
-    const r = await fetch(url + '/rest/v1/rpc/sala_chiusura_chiave', { method: 'POST', headers: { apikey: key, Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' }, body: JSON.stringify({ p_chiave: chiave, p_giorno: giorno }) });
+    const r = await fetch(url + '/rest/v1/rpc/sala_chiusura_chiave', { method: 'POST', headers: Object.assign({ apikey: key, 'Content-Type': 'application/json' }, /^sb_/.test(key) ? {} : { Authorization: 'Bearer ' + key }), body: JSON.stringify({ p_chiave: chiave, p_giorno: giorno }) });
     const d = await r.json().catch(() => null);
     if (!r.ok) {
       const m = (d && d.message) || 'Errore ' + r.status;
