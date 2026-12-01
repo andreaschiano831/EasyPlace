@@ -19,7 +19,31 @@
       "destination": "/servizio/index.html"
     },
     {
-      "source": "/((?!api/|servizio/|core/|icons/|supabase/)(?!.*\\.[a-z0-9]+$).*)",
+      "source": "/prenotazioni",
+      "destination": "/prenotazioni/index.html"
+    },
+    {
+      "source": "/prenotazioni/((?!.*\\.[a-z0-9]+$).*)",
+      "destination": "/prenotazioni/index.html"
+    },
+    {
+      "source": "/cantina",
+      "destination": "/cantina/index.html"
+    },
+    {
+      "source": "/cantina/((?!.*\\.[a-z0-9]+$).*)",
+      "destination": "/cantina/index.html"
+    },
+    {
+      "source": "/briefing",
+      "destination": "/briefing/index.html"
+    },
+    {
+      "source": "/briefing/((?!.*\\.[a-z0-9]+$).*)",
+      "destination": "/briefing/index.html"
+    },
+    {
+      "source": "/((?!api/|servizio/|prenotazioni/|cantina/|briefing/|core/|icons/|supabase/)(?!.*\\.[a-z0-9]+$).*)",
       "destination": "/index.html"
     }
   ],

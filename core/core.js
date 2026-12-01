@@ -436,7 +436,7 @@
       '<label class="l" for="kSub">Sottotitolo</label><input class="in" id="kSub" maxlength="60" value="' + esc(S.kset.sub) + '" placeholder="Es. Sala · Hotel Bellavista">' +
       (isOwner() ? '<label class="l" for="kSlug">Indirizzo personale della pagina d’accesso</label><input class="in" id="kSlug" maxlength="40" value="' + esc(S.kset.slug) + '" placeholder="es. piano-nel-cielo"><p class="n" id="slugInfo" style="margin-top:6px"></p>' : '') +
       '<button class="btn gold wide" id="kSave" style="margin-top:14px">Salva</button><p class="msg" id="kMsg"></p></div>' +
-      '<div class="card" id="demoCard"><h3 class="fd">Sala demo</h3><p class="n">Carica una sala di prova per vedere subito il Servizio: due ambienti (Sala e Terrazza) con 16 tavoli, una carta con antipasti, primi, secondi, dolci e vini, e qualche tavolo già aperto con le comande in corso. Tutto è segnato «DEMO» e si toglie con un tocco, senza toccare i dati veri.</p>' +
+      '<div class="card" id="demoCard"><h3 class="fd">Sala demo</h3><p class="n">Carica una sala di prova per vedere subito il Servizio: due ambienti con 16 tavoli, la carta, qualche tavolo già aperto con le comande, prenotazioni di oggi e domani con schede ospite, una cantina di 9 etichette e il briefing della sera. Tutto è segnato «DEMO» e si toglie con un tocco, senza toccare i dati veri.</p>' +
       '<div class="row" style="margin-top:10px"><button class="btn gold" id="demoOn">Carica la sala demo</button><button class="btn ghost" id="demoOff" style="display:none">Togli i dati demo</button></div><p class="msg" id="demoMsg"></p></div>';
     bindDemo();
     var showSlug = function () { var s = $('kSlug') && slugify($('kSlug').value); if ($('slugInfo')) $('slugInfo').textContent = s ? location.origin + '/?a=' + s : 'Facoltativo: un indirizzo che mostra il tuo logo prima dell’accesso.'; };
@@ -473,7 +473,7 @@
     function pulisci() { try { Object.keys(localStorage).forEach(function (k) { if (/^(sv_)[a-z0-9_]*cache/i.test(k)) localStorage.removeItem(k); }); } catch (e) {} }
     on.onclick = function () {
       on.disabled = true; msg.textContent = 'Apparecchio la sala demo…';
-      rpc('sala_demo_carica', { p_owner: S.ws }).then(function (r) { on.disabled = false; pulisci(); stato((r && r.righe) || 1); msg.textContent = 'Fatto: ' + r.tavoli + ' tavoli, ' + r.carta + ' voci in carta e ' + r.aperti + ' tavoli in servizio. Apri il Servizio.'; }, err);
+      rpc('sala_demo_carica', { p_owner: S.ws }).then(function (r) { on.disabled = false; pulisci(); stato((r && r.righe) || 1); msg.textContent = 'Fatto: ' + r.tavoli + ' tavoli, ' + r.aperti + ' tavoli in servizio, prenotazioni, cantina e briefing. Apri i moduli.'; }, err);
     };
     off.onclick = function () {
       if (!confirm('Togliere tutti i dati demo? I dati veri restano.')) return;

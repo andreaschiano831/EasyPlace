@@ -304,11 +304,26 @@ returns jsonb language sql stable security definer set search_path = public as $
   else 0 end);
 $$;
 
+-- i dati demo dei moduli che ci sono (Prenotazioni, Cantina, Briefing): ognuno ha la sua funzione <prefisso>_demo
+create or replace function public.sala_demo_moduli(p_owner uuid, p_togli boolean)
+returns void language plpgsql security definer set search_path = public as $$
+declare f text;
+begin
+  foreach f in array array['pr_demo','ca_demo','br_demo'] loop
+    if to_regprocedure('public.' || f || '(uuid,boolean)') is not null then
+      execute format('select public.%I($1, $2)', f) using p_owner, p_togli;
+    end if;
+  end loop;
+end $$;
+revoke all on function public.sala_demo_moduli(uuid, boolean) from public;
+
 create or replace function public.sala_demo_togli(p_owner uuid)
 returns jsonb language plpgsql security definer set search_path = public as $$
 declare n int := 0; k int;
 begin
   if not public.wl_is_admin(p_owner) then raise exception 'Solo maître e admin'; end if;
+  -- prima i dati demo degli altri moduli (se ci sono)
+  perform public.sala_demo_moduli(p_owner, true);
   delete from public.sv_sedute where owner_id = p_owner and (demo or tavolo_id in (select id from public.sv_tavoli where owner_id = p_owner and demo)); get diagnostics k = row_count; n := n + k;
   delete from public.sv_tavoli where owner_id = p_owner and demo; get diagnostics k = row_count; n := n + k;
   delete from public.sv_zone where owner_id = p_owner and demo; get diagnostics k = row_count; n := n + k;
@@ -377,6 +392,7 @@ begin
   end loop;
   update public.sv_sedute set totale = (select sum(qta * prezzo) from public.sv_righe where seduta_id = s3) where id = s3;
   update public.sv_tavoli set da_riapparecchiare = true where owner_id = p_owner and num = 'D7';
+  perform public.sala_demo_moduli(p_owner, false);
   select count(*) into i from public.sv_tavoli where owner_id = p_owner and demo;
   return jsonb_build_object('tavoli', i, 'carta', (select count(*) from public.sv_carta where owner_id = p_owner and demo), 'aperti', 3, 'righe', i + 3);
 end $$;

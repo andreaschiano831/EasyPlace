@@ -200,6 +200,126 @@ await step('Senza rete: la comanda resta sul telefono e parte dopo', async () =>
   await ctx.close(); ok('Comanda senza rete in coda e inviata al ritorno');
 });
 
+console.log('Prenotazioni');
+await step('Agenda, nuova prenotazione dalla scheda ospite, arrivo che apre il tavolo', async () => {
+  const { pg, errs, ctx } = await page('/prenotazioni/', { seed: 1 });
+  const t = await pg.textContent('#main');
+  if (!/Laura Conti/.test(t) || !/coperti prenotati/.test(t) || !/tavolo da assegnare/.test(t)) throw new Error('agenda: ' + t.slice(0, 300));
+  await shot(pg, '10-agenda', true);
+  await pg.click('#nuova'); await pg.waitForTimeout(400);
+  await pg.fill('#pN', 'tayl'); await pg.dispatchEvent('#pN', 'input'); await pg.waitForTimeout(100);
+  await pg.click('[data-os]'); await pg.waitForTimeout(100);
+  if (!(await pg.$('[data-al="latte"].on'))) throw new Error('allergie della scheda non riprese');
+  await pg.click('#pC [data-d="1"]'); await pg.click('[data-o="21:00"]');
+  await pg.click('.pr-tav [data-tv]:not([data-tv=""]):not([disabled])');
+  await shot(pg, '11-nuova-prenotazione');
+  await pg.click('#pOk'); await pg.waitForTimeout(600);
+  const n = await pg.evaluate(() => JSON.parse(sessionStorage.getItem('__mockdb')).pr_prenotazioni.filter((p) => p.nome === 'Mr. & Mrs. Taylor').length);
+  if (n !== 2) throw new Error('prenotazione non salvata: ' + n);
+  const os = await pg.evaluate(() => JSON.parse(sessionStorage.getItem('__mockdb')).pr_ospiti.length);
+  if (os !== 2) throw new Error('scheda ospite doppia: ' + os);
+  await pg.click('.pr-card:has-text("Laura Conti") [data-arr]'); await pg.waitForTimeout(700);
+  if (!(await pg.evaluate(() => window.__ARRIVO))) throw new Error('arrivo');
+  // Greco senza tavolo: si sceglie
+  await pg.click('.pr-card:has-text("Greco") [data-arr]'); await pg.waitForTimeout(400);
+  if (!/Scegli il tavolo/.test(await pg.textContent('#sheet'))) throw new Error('scelta tavolo per l’arrivo');
+  await pg.click('#sheet [data-t]'); await pg.waitForTimeout(600);
+  if ((await pg.evaluate(() => window.__ARRIVO)) !== 2) throw new Error('arrivo con tavolo scelto');
+  await pg.click('.tabbar [data-t="attesa"]'); await pg.waitForTimeout(400);
+  if (!/Marino/.test(await pg.textContent('#main'))) throw new Error('lista d’attesa');
+  await pg.click('[data-conf]'); await pg.waitForTimeout(400);
+  await pg.click('#walk'); await pg.waitForTimeout(300); await pg.click('#sheet [data-t]'); await pg.waitForTimeout(600);
+  if ((await pg.evaluate(() => window.__ARRIVO)) !== 3) throw new Error('walk-in');
+  await pg.click('.tabbar [data-t="ospiti"]'); await pg.waitForTimeout(400);
+  await pg.click('[data-o]'); await pg.waitForTimeout(300);
+  if (!/visite/.test(await pg.textContent('#sheet'))) throw new Error('scheda ospite');
+  await shot(pg, '12-ospite');
+  if (errs.length) throw new Error(errs[0]);
+  await ctx.close(); ok('Agenda, prenotazione collegata all’ospite, arrivi, lista d’attesa, walk-in, schede');
+});
+
+await step('Servizio: tavolo prenotato sulla mappa, «Sono arrivati»', async () => {
+  const { pg, errs, ctx } = await page('/servizio/', { seed: 1 });
+  if (!(await pg.$('.sp-t.st-prenotato:has-text("D4")'))) throw new Error('D4 non risulta prenotato');
+  await pg.click('.sp-t:has-text("D4")'); await pg.waitForTimeout(400);
+  if (!/Laura Conti/.test(await pg.textContent('#sheet'))) throw new Error('foglio senza prenotazione');
+  await pg.click('#arr'); await pg.waitForTimeout(700);
+  if (!/Cosa prendono/.test(await pg.textContent('#sheet'))) throw new Error('dopo l’arrivo non si apre la carta');
+  if (!/Vini bianchi/.test(await pg.textContent('#pC'))) throw new Error('vini della cantina non in carta: ' + await pg.textContent('#pC'));
+  await pg.click('.sp-it:has-text("Calice · Falanghina")'); await pg.click('.sp-it:has-text("Calice · Falanghina")');
+  await pg.click('.sp-it:has-text("Taurasi")');
+  await pg.click('#bSend'); await pg.waitForTimeout(700);
+  const v = await pg.evaluate(() => JSON.parse(sessionStorage.getItem('__mockdb')).ca_vini.filter((x) => /Taurasi|Falanghina/.test(x.nome)).map((x) => x.bottiglie + '/' + x.calici_aperti).join(' '));
+  if (v !== '24/1 5/0') throw new Error('cantina non scaricata: ' + v);
+  if (errs.length) throw new Error(errs[0]);
+  await ctx.close(); ok('Prenotato in mappa, arrivo dal tavolo, vino e calici scaricati dalla cantina');
+});
+
+console.log('Cantina');
+await step('Cantina: etichette, uscita, carico, carta, lista incollata', async () => {
+  const { pg, errs, ctx } = await page('/cantina/', { seed: 1 });
+  const t = await pg.textContent('#main');
+  if (!/bottiglie/.test(t) || !/Fiorduva/.test(t)) throw new Error('cantina: ' + t.slice(0, 200));
+  if (!(await pg.$('.ca-v.low:has-text("Barolo")'))) throw new Error('Barolo non sotto scorta');
+  await shot(pg, '13-cantina', true);
+  await pg.click('.ca-v:has-text("Fiorduva") [data-out]'); await pg.waitForTimeout(300);
+  await pg.click('#uT [data-v="rottura"]'); await pg.click('#uOk'); await pg.waitForTimeout(500);
+  await pg.click('.ca-v:has-text("Barolo") [data-in]'); await pg.waitForTimeout(300);
+  await pg.fill('#kN', 'DDT 12'); await pg.click('#kOk'); await pg.waitForTimeout(600);
+  const v = await pg.evaluate(() => JSON.parse(sessionStorage.getItem('__mockdb')).ca_vini.filter((x) => /Fiorduva|Barolo/.test(x.nome)).map((x) => x.bottiglie).join(' '));
+  if (v !== '3 8') throw new Error('movimenti: ' + v);
+  await pg.click('.ca-v:has-text("Aglianico")'); await pg.waitForTimeout(300);
+  if (!/Ultimi movimenti|bottiglie/.test(await pg.textContent('#sheet'))) throw new Error('scheda vino');
+  await pg.click('.sh-x'); await pg.waitForTimeout(300);
+  await pg.click('#vImp'); await pg.waitForTimeout(300);
+  await pg.fill('#iT', 'Bianchi:\nGreco di Tufo, Benito Ferrara 2022 — 48 — 6 bt\nRossi:\nPiedirosso, Agnanum 2021 € 39');
+  await pg.dispatchEvent('#iT', 'input');
+  if (!/Aggiungi 2 vini/.test(await pg.textContent('#iOk'))) throw new Error('lista vini: ' + await pg.textContent('#iP'));
+  await pg.click('#iOk'); await pg.waitForTimeout(700);
+  if (!/Greco di Tufo/.test(await pg.textContent('#main'))) throw new Error('import');
+  await pg.click('.tabbar [data-t="carta"]'); await pg.waitForTimeout(400);
+  const c = await pg.textContent('#carta');
+  if (!/Al calice/.test(c) || !/Greco di Tufo/.test(c)) throw new Error('carta: ' + c.slice(0, 200));
+  await shot(pg, '14-carta-vini', true);
+  await pg.click('.tabbar [data-t="movimenti"]'); await pg.waitForTimeout(400);
+  if (!/Rottura/.test(await pg.textContent('#main'))) throw new Error('movimenti');
+  if (errs.length) throw new Error(errs[0]);
+  await ctx.close(); ok('Sotto scorta, rottura, carico, scheda, lista incollata, carta, movimenti');
+});
+
+console.log('Briefing');
+await step('Briefing con le prenotazioni, esauriti tolti dalla carta, checklist, dotazione', async () => {
+  const { pg, errs, ctx } = await page('/briefing/', { seed: 1 });
+  const t = await pg.textContent('#main');
+  if (!/Allergie/.test(t) || !/Taylor/.test(t) || !/Luna di miele/.test(t) || !/VIP/.test(t)) throw new Error('briefing: ' + t.slice(0, 300));
+  await pg.click('[data-es]:has-text("Babà")'.replace('Babà', 'Delizia'));
+  await pg.fill('#fO', 'Vendere il Fiorduva');
+  await pg.click('#bOk'); await pg.waitForTimeout(600);
+  const a = await pg.evaluate(() => JSON.parse(sessionStorage.getItem('__mockdb')).sv_carta.filter((c) => /Delizia/.test(c.nome))[0].attivo);
+  if (a !== false) throw new Error('esaurito non tolto dalla carta');
+  await shot(pg, '15-briefing', true);
+  await pg.click('.tabbar [data-t="checklist"]'); await pg.waitForTimeout(400);
+  await pg.click('.br-c'); await pg.waitForTimeout(400);
+  if (!(await pg.$('.br-c.on'))) throw new Error('spunta');
+  await shot(pg, '16-checklist');
+  await pg.click('.tabbar [data-t="dotazione"]'); await pg.waitForTimeout(400);
+  if (!/Sotto scorta/.test(await pg.textContent('#main'))) throw new Error('sotto scorta tovaglioli');
+  await pg.click('.br-d:has-text("Tovaglioli") [data-d="1"]'); await pg.waitForTimeout(900);
+  const q = await pg.evaluate(() => JSON.parse(sessionStorage.getItem('__mockdb')).br_dotazione.filter((x) => x.nome === 'Tovaglioli')[0].quantita);
+  if (q !== 181) throw new Error('conta dotazione: ' + q);
+  if (errs.length) throw new Error(errs[0]);
+  await ctx.close(); ok('Briefing con allergie e VIP, esaurito tolto, checklist, dotazione');
+});
+
+await step('Commis: legge il briefing e segna «letto», niente modifica', async () => {
+  const { pg, errs, ctx } = await page('/briefing/', { seed: 1, role: 'commis' });
+  if (await pg.$('#bOk')) throw new Error('il commis può scrivere');
+  if (!(await pg.$('#bRead'))) throw new Error('manca «Ho letto»');
+  await pg.click('#bRead'); await pg.waitForTimeout(500);
+  if (errs.length) throw new Error(errs[0]);
+  await ctx.close(); ok('Lettura del commis');
+});
+
 await browser.close();
 console.log(fails ? '\n' + fails + ' prove fallite' : '\nTutto a posto.');
 process.exit(fails ? 1 : 0);

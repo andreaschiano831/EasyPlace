@@ -131,11 +131,19 @@
 
   function apply(d) {
     d = d || {};
-    S.zone = d.zone || []; S.tavoli = d.tavoli || []; S.carta = d.carta || []; S.sedute = d.sedute || []; S.righe = d.righe || []; S.oggi = d.oggi || {};
+    S.zone = d.zone || []; S.tavoli = d.tavoli || []; S.pren = d.pren || S.pren || []; S.carta = d.carta || []; S.sedute = d.sedute || []; S.righe = d.righe || []; S.oggi = d.oggi || {};
     if (!S.zona || !S.zone.some(function (z) { return z.id === S.zona; })) S.zona = (lsGet('sv_zona:' + S.ws) && S.zone.some(function (z) { return z.id === lsGet('sv_zona:' + S.ws); })) ? lsGet('sv_zona:' + S.ws) : (S.zone[0] && S.zone[0].id) || null;
   }
+  // le prenotazioni di oggi con il tavolo assegnato (se il modulo Prenotazioni è acceso)
+  function oggiKey() { var d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
+  function loadPren() {
+    var m = lsGet('wl_core_mods:' + S.ws); if (m && m.prenotazioni === false) { S.pren = []; return Promise.resolve(); }
+    return rawRest('pr_prenotazioni?select=id,ora,coperti,nome,tavolo_id,allergie,tipo,occasione,note,stato&owner_id=eq.' + S.ws + '&giorno=eq.' + oggiKey() + '&stato=eq.confermata&order=ora')
+      .then(function (r) { S.pren = r || []; }).catch(function () { S.pren = []; });
+  }
   function load() {
-    return rpc('sv_stato', { p_owner: S.ws }).then(function (d) {
+    return Promise.all([rpc('sv_stato', { p_owner: S.ws }), loadPren()]).then(function (res) {
+      var d = res[0]; d.pren = S.pren;
       S.missing = false; S.notice = ''; apply(d); S.loaded = true; lsSet(CACHE, { at: Date.now(), d: d });
     }).catch(function (e) {
       if (isMissing(e)) { S.missing = true; S.loaded = true; return; }
@@ -151,7 +159,12 @@
   // cosa sta succedendo al tavolo e cosa serve adesso
   function statoTavolo(t) {
     var s = sedutaDi(t);
-    if (!s) return t.da_riapparecchiare ? { k: 'sporco', l: 'Da riapparecchiare', at: null } : { k: 'libero', l: 'Libero', at: null };
+    if (!s) {
+      if (t.da_riapparecchiare) return { k: 'sporco', l: 'Da riapparecchiare', at: null };
+      var p = prenDi(t);
+      if (p) return { k: 'prenotato', l: 'Prenotato ' + String(p.ora).slice(0, 5), at: null, p: p };
+      return { k: 'libero', l: 'Libero', at: null };
+    }
     var rr = righeDi(s);
     if (s.stato === 'conto') return { k: 'conto', l: 'Conto chiesto', at: s.conto_il, s: s, rr: rr };
     // le bevande («Subito») non fanno lo stato del tavolo: conta il ritmo delle uscite
@@ -171,7 +184,12 @@
     var ls = srv.reduce(function (a, r) { return !a || r.servito_il > a ? r.servito_il : a; }, null);
     return { k: 'servito', l: 'Tutto servito', at: ls, s: s, rr: rr };
   }
-  var COL = { libero: 'Libero', seduto: 'Da comandare', attesa: 'Da marciare', marcia: 'In marcia', servito: 'Servito', conto: 'Conto', sporco: 'Da riapparecchiare' };
+  // la prossima prenotazione del tavolo, da un'ora prima a tre ore dopo (chi è in ritardo resta visibile)
+  function prenDi(t) {
+    var now = new Date(), m = now.getHours() * 60 + now.getMinutes();
+    return (S.pren || []).filter(function (p) { if (p.tavolo_id !== t.id) return false; var o = String(p.ora).split(':'), pm = +o[0] * 60 + +o[1]; return pm - m <= 180 && m - pm <= 60; })[0] || null;
+  }
+  var COL = { prenotato: 'Prenotato', libero: 'Libero', seduto: 'Da comandare', attesa: 'Da marciare', marcia: 'In marcia', servito: 'Servito', conto: 'Conto', sporco: 'Da riapparecchiare' };
 
   /* ══════════════ AVVIO ══════════════ */
   var TABS = ['sala', 'comande', 'carta'];
@@ -324,7 +342,7 @@
       tavoliZona().map(tavoloHTML).join('') +
       (!tavoliZona().length ? '<p class="sp-mapempty">' + (S.edit ? 'Tocca «Tavolo» per aggiungere il primo tavolo di questo ambiente.' : 'Nessun tavolo in questo ambiente.') + '</p>' : '') + '</div>';
     if (S.edit) html += '<div class="sp-editbar"><button class="btn pri" id="addTav">' + IC.plus + 'Tavolo</button>' + (z ? '<button class="btn" id="editZona">' + IC.edit + esc(z.nome) + '</button>' : '') + '<p class="hint">Trascina i tavoli per metterli al loro posto; toccane uno per numero, posti, forma e rango.</p></div>';
-    else html += '<div class="sp-legend">' + ['libero', 'seduto', 'attesa', 'marcia', 'servito', 'conto', 'sporco'].map(function (k) { return '<span class="lg-' + k + '"><i></i>' + COL[k] + '</span>'; }).join('') + '</div>';
+    else html += '<div class="sp-legend">' + ['libero', 'prenotato', 'seduto', 'attesa', 'marcia', 'servito', 'conto', 'sporco'].filter(function (k) { return k !== 'prenotato' || (S.pren || []).length; }).map(function (k) { return '<span class="lg-' + k + '"><i></i>' + COL[k] + '</span>'; }).join('') + '</div>';
     el.innerHTML = html; bindSala(el);
   }
   // le sedie intorno al tavolo, in % del tavolo
@@ -347,7 +365,7 @@
     return '<button type="button" class="sp-t f-' + esc(t.forma) + pz + (t.verticale ? ' v' : '') + ' st-' + st.k + (st.urg ? ' urg' : '') + (mio ? ' dim' : '') + '" data-t="' + t.id + '" style="left:' + t.x + '%;top:' + t.y + '%;--n:' + (+t.posti || 2) + '" aria-label="Tavolo ' + esc(t.num) + ', ' + esc(st.l) + '">' +
       '<span class="sp-ch" aria-hidden="true">' + sedie(t).map(function (p) { return '<i style="left:' + p[0].toFixed(1) + '%;top:' + p[1].toFixed(1) + '%;transform:translate(-50%,-50%) rotate(' + Math.round(p[2]) + 'deg)"></i>'; }).join('') + '</span>' +
       '<span class="sp-top"><b>' + esc(t.num) + '</b>' + (s ? '<small>' + s.coperti + IC.user + '</small>' : '<small>' + t.posti + ' p.</small>') + (corto && (t.forma === 'rettangolo' || t.forma === 'lungo') ? '<small class="sp-nm">' + esc(corto) + '</small>' : '') + '</span>' +
-      (st.at && s ? '<span class="sp-tm">' + dur(st.at) + '</span>' : '') +
+      (st.at && s ? '<span class="sp-tm">' + dur(st.at) + '</span>' : st.p ? '<span class="sp-tm pr">' + esc(String(st.p.ora).slice(0, 5)) + '</span>' : '') +
       (al ? '<span class="sp-al" title="Allergie">!</span>' : '') +
       '</button>';
   }
@@ -481,11 +499,12 @@
     return w;
   }
   function apriSheet(t) {
-    var al = [], z = zonaDi(t.zona_id);
+    var z = zonaDi(t.zona_id), pp = prenDi(t), al = pp ? (pp.allergie || []).slice() : [];
     sheet('<small class="sp-k">' + esc(z ? z.nome : 'Sala') + (t.rango ? ' · ' + esc(t.rango) : '') + '</small><h3 class="fd sp-h">Tavolo ' + esc(t.num) + '</h3>' +
       (t.da_riapparecchiare ? '<div class="sp-dirty">' + IC.broom + '<span><b>Da riapparecchiare</b><small>Il tavolo si è appena liberato.</small></span><button class="btn sm" id="pronto">' + IC.check + 'È pronto</button></div>' : '') +
+      (pp ? '<div class="sp-pren">' + IC.bell + '<span><b>Prenotato alle ' + esc(String(pp.ora).slice(0, 5)) + ': ' + esc(pp.nome) + ', ' + pp.coperti + ' coperti</b><small>' + esc([pp.tipo === 'vip' ? 'VIP' : '', pp.occasione, pp.note].filter(Boolean).join(' · ') || 'Se sono loro, apri dalla prenotazione: la scheda ospite conta la visita.') + '</small></span></div><button class="btn pri wide sp-big" id="arr">' + IC.check + 'Sono arrivati</button><p class="hint c">oppure apri il tavolo per altri ospiti</p>' : '') +
       '<div class="sp-open">' +
-        '<label class="fld"><span>Coperti</span>' + stepper('oC', Math.min(t.posti, 40), 1, 60) + '</label>' +
+        '<label class="fld"><span>Coperti</span>' + stepper('oC', pp ? pp.coperti : Math.min(t.posti, 40), 1, 60) + '</label>' +
         fld('Nome sulla prenotazione', '<input id="oN" maxlength="60" placeholder="Facoltativo" autocomplete="off">') +
       '</div>' +
       '<label class="fld"><span>Allergie e intolleranze al tavolo</span></label>' + allergPills(al) +
@@ -493,6 +512,13 @@
       '<button class="btn pri wide sp-big" id="oOk">' + IC.sala + 'Apri il tavolo ' + esc(t.num) + '</button>',
     function (sh) {
       bindStepper(sh, 'oC'); bindAllerg(sh, al);
+      if (q(sh, '#arr')) q(sh, '#arr').onclick = function () {
+        this.disabled = true;
+        rpc('pr_arrivo', { p_id: pp.id, p_tavolo: t.id }).then(function (r) {
+          vib(12); S.pren = S.pren.filter(function (x) { return x.id !== pp.id; }); S.sedute.push(r.seduta); view();
+          closeSheet(true); tavoloSheet(t.id); cartaPicker(r.seduta); return load();
+        }).then(soft).catch(function (e) { fail(e); load().then(view); });
+      };
       if (q(sh, '#pronto')) q(sh, '#pronto').onclick = function () { rpc('sv_riapparecchia', { p_tavolo: t.id, p_da_fare: false }).then(function () { t.da_riapparecchiare = false; var d = q(sh, '.sp-dirty'); if (d) d.remove(); view(); toast('Tavolo ' + t.num + ' pronto'); }).catch(fail); };
       q(sh, '#oOk').onclick = function () {
         var b = this; b.disabled = true;

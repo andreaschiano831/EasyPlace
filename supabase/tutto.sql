@@ -1,6 +1,6 @@
 -- ═══ SALA PRO — TUTTO IL DATABASE ═══
 -- FILE GENERATO da scripts/sql.mjs: incollalo intero in Supabase → SQL Editor → Run. Si può rilanciare.
--- Contiene, in ordine: supabase/core.sql, servizio/supabase/schema.sql
+-- Contiene, in ordine: supabase/core.sql, servizio/supabase/schema.sql, prenotazioni/supabase/schema.sql, cantina/supabase/schema.sql, briefing/supabase/schema.sql
 
 -- ════════════ supabase/core.sql ════════════
 -- ═══════════════════════════════════════════════════════════════════
@@ -544,11 +544,26 @@ returns jsonb language sql stable security definer set search_path = public as $
   else 0 end);
 $$;
 
+-- i dati demo dei moduli che ci sono (Prenotazioni, Cantina, Briefing): ognuno ha la sua funzione <prefisso>_demo
+create or replace function public.sala_demo_moduli(p_owner uuid, p_togli boolean)
+returns void language plpgsql security definer set search_path = public as $$
+declare f text;
+begin
+  foreach f in array array['pr_demo','ca_demo','br_demo'] loop
+    if to_regprocedure('public.' || f || '(uuid,boolean)') is not null then
+      execute format('select public.%I($1, $2)', f) using p_owner, p_togli;
+    end if;
+  end loop;
+end $$;
+revoke all on function public.sala_demo_moduli(uuid, boolean) from public;
+
 create or replace function public.sala_demo_togli(p_owner uuid)
 returns jsonb language plpgsql security definer set search_path = public as $$
 declare n int := 0; k int;
 begin
   if not public.wl_is_admin(p_owner) then raise exception 'Solo maître e admin'; end if;
+  -- prima i dati demo degli altri moduli (se ci sono)
+  perform public.sala_demo_moduli(p_owner, true);
   delete from public.sv_sedute where owner_id = p_owner and (demo or tavolo_id in (select id from public.sv_tavoli where owner_id = p_owner and demo)); get diagnostics k = row_count; n := n + k;
   delete from public.sv_tavoli where owner_id = p_owner and demo; get diagnostics k = row_count; n := n + k;
   delete from public.sv_zone where owner_id = p_owner and demo; get diagnostics k = row_count; n := n + k;
@@ -617,6 +632,7 @@ begin
   end loop;
   update public.sv_sedute set totale = (select sum(qta * prezzo) from public.sv_righe where seduta_id = s3) where id = s3;
   update public.sv_tavoli set da_riapparecchiare = true where owner_id = p_owner and num = 'D7';
+  perform public.sala_demo_moduli(p_owner, false);
   select count(*) into i from public.sv_tavoli where owner_id = p_owner and demo;
   return jsonb_build_object('tavoli', i, 'carta', (select count(*) from public.sv_carta where owner_id = p_owner and demo), 'aperti', 3, 'righe', i + 3);
 end $$;
@@ -627,6 +643,587 @@ grant execute on function public.sala_demo_stato(uuid), public.sala_demo_togli(u
 do $$ declare t text; begin
   if exists (select 1 from pg_publication where pubname = 'supabase_realtime') then
     foreach t in array array['sv_tavoli','sv_sedute','sv_righe','sv_carta','sv_zone'] loop
+      if not exists (select 1 from pg_publication_tables where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = t) then
+        execute format('alter publication supabase_realtime add table public.%I', t);
+      end if;
+    end loop;
+  end if;
+end $$;
+
+notify pgrst, 'reload schema';
+
+
+-- ════════════ prenotazioni/supabase/schema.sql ════════════
+-- ═══════════════════════════════════════════════════════════════════
+--  SALA PRO — modulo PRENOTAZIONI E OSPITI
+--  Dopo supabase/core.sql e servizio/supabase/schema.sql. Si può rieseguire.
+--
+--  pr_ospiti         le schede ospite: contatti, allergie, preferenze, visite e spesa
+--  pr_prenotazioni   l'agenda: giorno, ora, coperti, tavolo, stato
+--  Collegamenti: l'arrivo apre il tavolo nel Servizio (pr_arrivo → sv_apri);
+--  quando il tavolo si chiude, la scheda ospite conta la visita e la spesa.
+-- ═══════════════════════════════════════════════════════════════════
+
+create table if not exists public.pr_ospiti (
+  id           uuid primary key default gen_random_uuid(),
+  owner_id     uuid not null references auth.users(id) on delete cascade,
+  nome         text not null check (length(trim(nome)) between 1 and 80),
+  telefono     text,
+  email        text,
+  allergie     text[] not null default '{}',
+  preferenze   text,
+  note         text,
+  vip          boolean not null default false,
+  compleanno   date,
+  visite       int not null default 0,
+  spesa        numeric(12,2) not null default 0,
+  ultima_visita date,
+  demo         boolean not null default false,
+  created_at   timestamptz not null default now()
+);
+create index if not exists pr_ospiti_owner on public.pr_ospiti(owner_id, lower(nome));
+
+create table if not exists public.pr_prenotazioni (
+  id           uuid primary key default gen_random_uuid(),
+  owner_id     uuid not null references auth.users(id) on delete cascade,
+  giorno       date not null,
+  ora          time not null default '20:00',
+  coperti      int not null default 2 check (coperti between 1 and 200),
+  nome         text not null check (length(trim(nome)) between 1 and 80),
+  telefono     text,
+  email        text,
+  ospite_id    uuid references public.pr_ospiti(id) on delete set null,
+  tavolo_id    uuid references public.sv_tavoli(id) on delete set null,
+  stato        text not null default 'confermata' check (stato in ('confermata','attesa','arrivata','no_show','cancellata')),
+  tipo         text not null default 'standard' check (tipo in ('standard','vip','evento')),
+  canale       text,
+  occasione    text,
+  allergie     text[] not null default '{}',
+  note         text,
+  seduta_id    uuid references public.sv_sedute(id) on delete set null,
+  arrivata_il  timestamptz,
+  created_by   uuid default auth.uid(),
+  created_at   timestamptz not null default now(),
+  demo         boolean not null default false
+);
+create index if not exists pr_pren_giorno on public.pr_prenotazioni(owner_id, giorno, ora);
+create index if not exists pr_pren_ospite on public.pr_prenotazioni(ospite_id);
+create index if not exists pr_pren_tavolo on public.pr_prenotazioni(tavolo_id);
+create index if not exists pr_pren_seduta on public.pr_prenotazioni(seduta_id);
+create index if not exists pr_pren_by on public.pr_prenotazioni(created_by);
+
+alter table public.pr_ospiti enable row level security;
+alter table public.pr_prenotazioni enable row level security;
+-- tutta la brigata vede e scrive (l'accoglienza prende le prenotazioni); cancellare: chef de rang e sopra
+drop policy if exists o_sel on public.pr_ospiti; drop policy if exists o_ins on public.pr_ospiti; drop policy if exists o_upd on public.pr_ospiti; drop policy if exists o_del on public.pr_ospiti;
+create policy o_sel on public.pr_ospiti for select to authenticated using ((owner_id = any ((select public.wl_sale(1))::uuid[])));
+create policy o_ins on public.pr_ospiti for insert to authenticated with check ((owner_id = any ((select public.wl_sale(1))::uuid[])));
+create policy o_upd on public.pr_ospiti for update to authenticated using ((owner_id = any ((select public.wl_sale(1))::uuid[]))) with check ((owner_id = any ((select public.wl_sale(1))::uuid[])));
+create policy o_del on public.pr_ospiti for delete to authenticated using ((owner_id = any ((select public.wl_sale(2))::uuid[])));
+drop policy if exists p_sel on public.pr_prenotazioni; drop policy if exists p_ins on public.pr_prenotazioni; drop policy if exists p_upd on public.pr_prenotazioni; drop policy if exists p_del on public.pr_prenotazioni;
+create policy p_sel on public.pr_prenotazioni for select to authenticated using ((owner_id = any ((select public.wl_sale(1))::uuid[])));
+create policy p_ins on public.pr_prenotazioni for insert to authenticated with check ((owner_id = any ((select public.wl_sale(1))::uuid[])));
+create policy p_upd on public.pr_prenotazioni for update to authenticated using ((owner_id = any ((select public.wl_sale(1))::uuid[]))) with check ((owner_id = any ((select public.wl_sale(1))::uuid[])));
+create policy p_del on public.pr_prenotazioni for delete to authenticated using ((owner_id = any ((select public.wl_sale(2))::uuid[])));
+revoke all on public.pr_ospiti, public.pr_prenotazioni from anon;
+grant select, insert, update, delete on public.pr_ospiti, public.pr_prenotazioni to authenticated;
+
+-- tutto quello che serve all'agenda di un periodo
+create or replace function public.pr_stato(p_owner uuid, p_dal date, p_al date)
+returns jsonb language sql stable security invoker set search_path = public as $$
+  select jsonb_build_object(
+    'prenotazioni', coalesce((select jsonb_agg(p order by p.giorno, p.ora, p.created_at) from public.pr_prenotazioni p where p.owner_id = p_owner and p.giorno between p_dal and p_al), '[]'::jsonb),
+    'ospiti', coalesce((select jsonb_agg(o order by o.nome) from public.pr_ospiti o where o.owner_id = p_owner), '[]'::jsonb),
+    'tavoli', coalesce((select jsonb_agg(jsonb_build_object('id', t.id, 'num', t.num, 'posti', t.posti, 'zona_id', t.zona_id) order by t.num) from public.sv_tavoli t where t.owner_id = p_owner), '[]'::jsonb),
+    'zone', coalesce((select jsonb_agg(jsonb_build_object('id', z.id, 'nome', z.nome, 'colore', z.colore) order by z.ordine) from public.sv_zone z where z.owner_id = p_owner), '[]'::jsonb),
+    'aperti', coalesce((select jsonb_agg(s.tavolo_id) from public.sv_sedute s where s.owner_id = p_owner and s.stato <> 'chiuso'), '[]'::jsonb)
+  );
+$$;
+
+-- gli ospiti arrivano: si apre il tavolo nel Servizio (quello assegnato o quello scelto adesso)
+create or replace function public.pr_arrivo(p_id uuid, p_tavolo uuid default null)
+returns jsonb language plpgsql security definer set search_path = public as $$
+declare p public.pr_prenotazioni; s public.sv_sedute; nt text;
+begin
+  select * into p from public.pr_prenotazioni where id = p_id for update;
+  if p.id is null or not public.wl_can_read(p.owner_id) then raise exception 'Prenotazione non trovata'; end if;
+  if p.stato = 'arrivata' and p.seduta_id is not null then raise exception 'Già arrivati'; end if;
+  if coalesce(p_tavolo, p.tavolo_id) is null then raise exception 'Scegli il tavolo'; end if;
+  nt := concat_ws(' · ', nullif(p.occasione, ''), nullif(p.note, ''), case when p.tipo = 'vip' then 'VIP' end);
+  s := public.sv_apri(coalesce(p_tavolo, p.tavolo_id), p.coperti, p.nome, nullif(nt, ''), p.allergie);
+  update public.pr_prenotazioni set stato = 'arrivata', arrivata_il = now(), seduta_id = s.id, tavolo_id = s.tavolo_id where id = p.id;
+  return jsonb_build_object('seduta', to_jsonb(s), 'tavolo', s.tavolo_num);
+end $$;
+revoke all on function public.pr_stato(uuid, date, date), public.pr_arrivo(uuid, uuid) from public;
+grant execute on function public.pr_stato(uuid, date, date), public.pr_arrivo(uuid, uuid) to authenticated;
+
+-- il tavolo si chiude: la scheda ospite conta la visita e la spesa
+create or replace function public.pr_visita() returns trigger language plpgsql security definer set search_path = public as $$
+begin
+  if new.stato = 'chiuso' and old.stato <> 'chiuso' then
+    update public.pr_ospiti o set visite = visite + 1, spesa = spesa + coalesce(new.totale, 0), ultima_visita = current_date
+      from public.pr_prenotazioni p where p.seduta_id = new.id and o.id = p.ospite_id;
+  end if;
+  return new;
+end $$;
+drop trigger if exists pr_visita on public.sv_sedute;
+create trigger pr_visita after update of stato on public.sv_sedute for each row execute function public.pr_visita();
+
+-- demo (la chiama sala_demo_carica/togli del Servizio)
+create or replace function public.pr_demo(p_owner uuid, p_togli boolean default false)
+returns int language plpgsql security definer set search_path = public as $$
+declare o1 uuid; o2 uuid; o3 uuid; d date := current_date; n int;
+begin
+  if not public.wl_is_admin(p_owner) then raise exception 'Solo maître e admin'; end if;
+  delete from public.pr_prenotazioni where owner_id = p_owner and demo; delete from public.pr_ospiti where owner_id = p_owner and demo;
+  if p_togli then return 0; end if;
+  insert into public.pr_ospiti(owner_id, nome, telefono, allergie, preferenze, vip, visite, spesa, ultima_visita, demo) values (p_owner, 'Famiglia Esposito', '+39 333 111 2233', '{crostacei}', 'Tavolo vicino alla vetrata, acqua frizzante', false, 6, 1840, d - 40, true) returning id into o1;
+  insert into public.pr_ospiti(owner_id, nome, telefono, email, preferenze, vip, visite, spesa, ultima_visita, demo) values (p_owner, 'Laura Conti', '+39 347 555 8899', 'laura@example.com', 'Ama i bianchi campani, niente coriandolo', true, 12, 4620, d - 9, true) returning id into o2;
+  insert into public.pr_ospiti(owner_id, nome, telefono, allergie, vip, visite, spesa, demo) values (p_owner, 'Mr. & Mrs. Taylor', '+44 7700 900123', '{latte}', false, 1, 380, true) returning id into o3;
+  insert into public.pr_prenotazioni(owner_id, giorno, ora, coperti, nome, telefono, ospite_id, tavolo_id, tipo, canale, occasione, allergie, note, demo) values
+    (p_owner, d, '20:00', 2, 'Laura Conti', '+39 347 555 8899', o2, (select id from public.sv_tavoli where owner_id = p_owner and num = 'D4'), 'vip', 'telefono', null, '{}', 'Calice di benvenuto offerto', true),
+    (p_owner, d, '20:30', 2, 'Mr. & Mrs. Taylor', '+44 7700 900123', o3, (select id from public.sv_tavoli where owner_id = p_owner and num = 'D11'), 'standard', 'concierge', 'Luna di miele', '{latte}', null, true),
+    (p_owner, d, '21:00', 6, 'Romano', '+39 320 444 1212', null, (select id from public.sv_tavoli where owner_id = p_owner and num = 'D16'), 'standard', 'sito', 'Compleanno', '{}', 'Torta portata da loro', true),
+    (p_owner, d, '21:15', 4, 'Greco', null, null, null, 'standard', 'telefono', null, '{glutine}', null, true),
+    (p_owner, d, '21:30', 2, 'Marino', '+39 328 777 0001', null, null, 'standard', 'telefono', null, '{}', 'Se si libera un tavolo in terrazza', true),
+    (p_owner, d + 1, '20:00', 4, 'Famiglia Esposito', '+39 333 111 2233', o1, (select id from public.sv_tavoli where owner_id = p_owner and num = 'D3'), 'standard', 'telefono', null, '{crostacei}', null, true),
+    (p_owner, d + 1, '20:45', 8, 'Studio Ferrara', '+39 081 000 1122', null, (select id from public.sv_tavoli where owner_id = p_owner and num = 'D8'), 'evento', 'email', 'Cena aziendale', '{}', 'Menu degustazione per tutti', true);
+  update public.pr_prenotazioni set stato = 'attesa' where owner_id = p_owner and demo and nome = 'Marino';
+  select count(*) into n from public.pr_prenotazioni where owner_id = p_owner and demo;
+  return n;
+end $$;
+revoke all on function public.pr_demo(uuid, boolean) from public;
+grant execute on function public.pr_demo(uuid, boolean) to authenticated;
+
+do $$ declare t text; begin
+  if exists (select 1 from pg_publication where pubname = 'supabase_realtime') then
+    foreach t in array array['pr_prenotazioni','pr_ospiti'] loop
+      if not exists (select 1 from pg_publication_tables where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = t) then
+        execute format('alter publication supabase_realtime add table public.%I', t);
+      end if;
+    end loop;
+  end if;
+end $$;
+
+notify pgrst, 'reload schema';
+
+
+-- ════════════ cantina/supabase/schema.sql ════════════
+-- ═══════════════════════════════════════════════════════════════════
+--  SALA PRO — modulo CANTINA E CARTA DEI VINI
+--  Dopo servizio/supabase/schema.sql. Si può rieseguire.
+--
+--  ca_vini        le etichette: bottiglie in cantina, bottiglia aperta al calice, costi e prezzi
+--  ca_movimenti   carichi, vendite, calici, rotture, omaggi, inventari
+--  Collegamenti: i vini «in carta» e «al calice» compaiono nella carta del Servizio (sv_carta.vino_id);
+--  una bottiglia o un calice in comanda scarica la cantina da solo, e torna se la riga si toglie.
+-- ═══════════════════════════════════════════════════════════════════
+
+create table if not exists public.ca_vini (
+  id            uuid primary key default gen_random_uuid(),
+  owner_id      uuid not null references auth.users(id) on delete cascade,
+  nome          text not null check (length(trim(nome)) between 1 and 100),
+  produttore    text,
+  denominazione text,
+  tipologia     text not null default 'rosso' check (tipologia in ('bollicine','bianco','rosato','rosso','dolce','altro')),
+  regione       text,
+  annata        int check (annata is null or annata between 1900 and 2100),
+  formato       text not null default '0,75 l',
+  bottiglie     int not null default 0,
+  calici_aperti int not null default 0 check (calici_aperti >= 0),
+  calici_bottiglia int not null default 6 check (calici_bottiglia between 1 and 40),
+  minimo        int,
+  costo         numeric(10,2),
+  prezzo        numeric(10,2),
+  prezzo_calice numeric(10,2),
+  in_carta      boolean not null default true,
+  al_calice     boolean not null default false,
+  posizione     text,
+  note          text,
+  demo          boolean not null default false,
+  created_at    timestamptz not null default now()
+);
+create index if not exists ca_vini_owner on public.ca_vini(owner_id, tipologia, nome);
+
+create table if not exists public.ca_movimenti (
+  id         uuid primary key default gen_random_uuid(),
+  owner_id   uuid not null references auth.users(id) on delete cascade,
+  vino_id    uuid not null references public.ca_vini(id) on delete cascade,
+  at         timestamptz not null default now(),
+  tipo       text not null check (tipo in ('carico','vendita','calice','rottura','omaggio','inventario')),
+  bottiglie  int not null default 0,
+  calici     int not null default 0,
+  valore     numeric(10,2),
+  riga_id    uuid,
+  nota       text,
+  by_user    uuid default auth.uid(),
+  demo       boolean not null default false
+);
+create index if not exists ca_mov_vino on public.ca_movimenti(vino_id, at desc);
+create index if not exists ca_mov_owner on public.ca_movimenti(owner_id, at desc);
+create index if not exists ca_mov_riga on public.ca_movimenti(riga_id);
+create index if not exists ca_mov_by on public.ca_movimenti(by_user);
+
+-- la carta del Servizio sa quale vino vende
+alter table public.sv_carta add column if not exists vino_id uuid references public.ca_vini(id) on delete cascade;
+alter table public.sv_carta add column if not exists calice boolean not null default false;
+create unique index if not exists sv_carta_vino on public.sv_carta(vino_id, calice) where vino_id is not null;
+
+alter table public.ca_vini enable row level security;
+alter table public.ca_movimenti enable row level security;
+-- tutti vedono; etichette e prezzi: sommelier e sopra; i movimenti li registra chiunque serve (vendite), solo tramite ca_muovi
+drop policy if exists v_sel on public.ca_vini; drop policy if exists v_all on public.ca_vini;
+create policy v_sel on public.ca_vini for select to authenticated using ((owner_id = any ((select public.wl_sale(1))::uuid[])));
+create policy v_all on public.ca_vini for all to authenticated using ((owner_id = any ((select public.wl_sale(3))::uuid[]))) with check ((owner_id = any ((select public.wl_sale(3))::uuid[])));
+drop policy if exists m_sel on public.ca_movimenti;
+create policy m_sel on public.ca_movimenti for select to authenticated using ((owner_id = any ((select public.wl_sale(1))::uuid[])));
+revoke all on public.ca_vini, public.ca_movimenti from anon;
+grant select, insert, update, delete on public.ca_vini to authenticated;
+grant select on public.ca_movimenti to authenticated;
+
+-- un movimento di cantina. p_bottiglie e p_calici: quante ne escono (vendita, calice, rottura, omaggio) o entrano (carico);
+-- per l'inventario p_bottiglie è il conto vero. Un calice apre una bottiglia nuova quando quella aperta è finita.
+create or replace function public.ca_muovi(p_vino uuid, p_tipo text, p_bottiglie int default 0, p_calici int default 0, p_nota text default null, p_riga uuid default null, p_chk boolean default true)
+returns public.ca_vini language plpgsql security definer set search_path = public as $$
+declare v public.ca_vini; db int := 0; dc int := 0; k int; val numeric;
+begin
+  select * into v from public.ca_vini where id = p_vino for update;
+  if v.id is null then raise exception 'Vino non trovato'; end if;
+  if p_chk and not public.wl_can_read(v.owner_id) then raise exception 'Non fai parte di questa sala'; end if;
+  if p_tipo in ('carico','inventario') and p_chk and not public.wl_can_edit(v.owner_id) then raise exception 'Carichi e inventari: sommelier, maître e admin'; end if;
+  if p_tipo = 'carico' then db := greatest(coalesce(p_bottiglie, 0), 0);
+  elsif p_tipo = 'inventario' then db := coalesce(p_bottiglie, v.bottiglie) - v.bottiglie; dc := coalesce(p_calici, v.calici_aperti) - v.calici_aperti;
+  elsif p_tipo = 'calice' then
+    k := greatest(coalesce(p_calici, 1), 1);
+    while k > 0 loop
+      if v.calici_aperti + dc = 0 then db := db - 1; dc := dc + v.calici_bottiglia; end if;
+      dc := dc - 1; k := k - 1;
+    end loop;
+  else db := -greatest(coalesce(p_bottiglie, 1), 0); dc := -least(greatest(coalesce(p_calici, 0), 0), v.calici_aperti);
+  end if;
+  val := round(coalesce(v.costo, 0) * (db + dc::numeric / v.calici_bottiglia), 2);
+  update public.ca_vini set bottiglie = bottiglie + db, calici_aperti = greatest(0, calici_aperti + dc) where id = v.id returning * into v;
+  insert into public.ca_movimenti(owner_id, vino_id, tipo, bottiglie, calici, valore, riga_id, nota, by_user)
+  values (v.owner_id, v.id, p_tipo, db, dc, case when v.costo is null then null else val end, p_riga, nullif(trim(p_nota), ''), auth.uid());
+  return v;
+end $$;
+revoke all on function public.ca_muovi(uuid, text, int, int, text, uuid, boolean) from public;
+grant execute on function public.ca_muovi(uuid, text, int, int, text, uuid, boolean) to authenticated;
+
+-- la carta dei vini entra nella carta del Servizio (e ne esce quando un vino non è più in carta)
+create or replace function public.ca_sync_carta(p_owner uuid)
+returns int language plpgsql security definer set search_path = public as $$
+declare v record; n int := 0; cat text;
+begin
+  if not public.wl_can_edit(p_owner) then raise exception 'Solo sommelier, maître e admin'; end if;
+  delete from public.sv_carta c using public.ca_vini w where c.vino_id = w.id and c.owner_id = p_owner and ((not c.calice and not w.in_carta) or (c.calice and not w.al_calice));
+  for v in select * from public.ca_vini where owner_id = p_owner and (in_carta or al_calice) loop
+    cat := (case v.tipologia when 'bollicine' then 'Bollicine' when 'bianco' then 'Vini bianchi' when 'rosato' then 'Vini rosati' when 'rosso' then 'Vini rossi' when 'dolce' then 'Vini dolci' else 'Altri vini' end);
+    if v.in_carta then
+      insert into public.sv_carta(owner_id, nome, categoria, portata, prezzo, allergeni, attivo, vino_id, calice, demo)
+      values (p_owner, left(concat_ws(' ', v.nome, v.annata::text), 80), cat, 0, v.prezzo, '{solfiti}', v.bottiglie > 0, v.id, false, v.demo)
+      on conflict (vino_id, calice) where vino_id is not null do update set nome = excluded.nome, categoria = excluded.categoria, prezzo = excluded.prezzo, attivo = excluded.attivo;
+      n := n + 1;
+    end if;
+    if v.al_calice then
+      insert into public.sv_carta(owner_id, nome, categoria, portata, prezzo, allergeni, attivo, vino_id, calice, demo)
+      values (p_owner, left('Calice · ' || v.nome, 80), 'Vini al calice', 0, v.prezzo_calice, '{solfiti}', v.bottiglie > 0 or v.calici_aperti > 0, v.id, true, v.demo)
+      on conflict (vino_id, calice) where vino_id is not null do update set nome = excluded.nome, prezzo = excluded.prezzo, attivo = excluded.attivo;
+      n := n + 1;
+    end if;
+  end loop;
+  return n;
+end $$;
+revoke all on function public.ca_sync_carta(uuid) from public;
+grant execute on function public.ca_sync_carta(uuid) to authenticated;
+
+-- la comanda scarica la cantina; togliendo la riga la bottiglia torna
+create or replace function public.ca_da_comanda() returns trigger language plpgsql security definer set search_path = public as $$
+declare c public.sv_carta; m record;
+begin
+  if tg_op = 'INSERT' then
+    if new.carta_id is null then return new; end if;
+    select * into c from public.sv_carta where id = new.carta_id;
+    if c.vino_id is null then return new; end if;
+    if c.calice then perform public.ca_muovi(c.vino_id, 'calice', 0, new.qta, 'Tavolo ' || coalesce((select tavolo_num from public.sv_sedute where id = new.seduta_id), ''), new.id, false);
+    else perform public.ca_muovi(c.vino_id, 'vendita', new.qta, 0, 'Tavolo ' || coalesce((select tavolo_num from public.sv_sedute where id = new.seduta_id), ''), new.id, false); end if;
+    return new;
+  end if;
+  -- cancellazione: si annullano i movimenti di quella riga
+  for m in select * from public.ca_movimenti where riga_id = old.id loop
+    update public.ca_vini set bottiglie = bottiglie - m.bottiglie, calici_aperti = greatest(0, calici_aperti - m.calici) where id = m.vino_id;
+    delete from public.ca_movimenti where id = m.id;
+  end loop;
+  return old;
+end $$;
+drop trigger if exists ca_da_comanda_ins on public.sv_righe;
+drop trigger if exists ca_da_comanda_del on public.sv_righe;
+create trigger ca_da_comanda_ins after insert on public.sv_righe for each row execute function public.ca_da_comanda();
+create trigger ca_da_comanda_del after delete on public.sv_righe for each row execute function public.ca_da_comanda();
+
+-- quando le bottiglie finiscono, il vino non si può più ordinare (e torna quando si ricarica)
+create or replace function public.ca_disponibile() returns trigger language plpgsql security definer set search_path = public as $$
+begin
+  update public.sv_carta set attivo = case when calice then new.bottiglie > 0 or new.calici_aperti > 0 else new.bottiglie > 0 end
+   where vino_id = new.id and attivo is distinct from (case when calice then new.bottiglie > 0 or new.calici_aperti > 0 else new.bottiglie > 0 end);
+  return new;
+end $$;
+drop trigger if exists ca_disponibile on public.ca_vini;
+create trigger ca_disponibile after update of bottiglie, calici_aperti on public.ca_vini for each row execute function public.ca_disponibile();
+
+create or replace function public.ca_stato(p_owner uuid)
+returns jsonb language sql stable security invoker set search_path = public as $$
+  select jsonb_build_object(
+    'vini', coalesce((select jsonb_agg(v order by v.tipologia, v.nome) from public.ca_vini v where v.owner_id = p_owner), '[]'::jsonb),
+    'movimenti', coalesce((select jsonb_agg(m order by m.at desc) from (select * from public.ca_movimenti where owner_id = p_owner and at > now() - interval '60 days' order by at desc limit 400) m), '[]'::jsonb)
+  );
+$$;
+revoke all on function public.ca_stato(uuid) from public;
+grant execute on function public.ca_stato(uuid) to authenticated;
+
+create or replace function public.ca_demo(p_owner uuid, p_togli boolean default false)
+returns int language plpgsql security definer set search_path = public as $$
+declare n int;
+begin
+  if not public.wl_is_admin(p_owner) then raise exception 'Solo maître e admin'; end if;
+  delete from public.sv_carta where owner_id = p_owner and vino_id in (select id from public.ca_vini where owner_id = p_owner and demo);
+  delete from public.ca_vini where owner_id = p_owner and demo;
+  if p_togli then return 0; end if;
+  -- i vini della carta demo del Servizio si sostituiscono con quelli della cantina
+  delete from public.sv_carta where owner_id = p_owner and demo and categoria in ('Vini al calice','Vini in bottiglia');
+  insert into public.ca_vini(owner_id, nome, produttore, denominazione, tipologia, regione, annata, bottiglie, calici_aperti, minimo, costo, prezzo, prezzo_calice, in_carta, al_calice, posizione, demo) values
+    (p_owner, 'Franciacorta Satèn', 'Ca’ del Bosco', 'Franciacorta DOCG', 'bollicine', 'Lombardia', 2019, 9, 0, 6, 34, 85, null, true, false, 'Cella A1', true),
+    (p_owner, 'Falanghina', 'Feudi di San Gregorio', 'Falanghina del Sannio DOC', 'bianco', 'Campania', 2023, 24, 3, 12, 9, 38, 9, true, true, 'Frigo calici', true),
+    (p_owner, 'Fiano di Avellino', 'Ciro Picariello', 'Fiano di Avellino DOCG', 'bianco', 'Campania', 2022, 11, 0, 6, 16, 52, null, true, false, 'Cella B2', true),
+    (p_owner, 'Furore Bianco Fiorduva', 'Marisa Cuomo', 'Costa d’Amalfi DOC', 'bianco', 'Campania', 2022, 4, 0, 6, 48, 140, null, true, false, 'Cella B1', true),
+    (p_owner, 'Lacryma Christi Rosato', 'Mastroberardino', 'Vesuvio DOC', 'rosato', 'Campania', 2023, 7, 0, 4, 10, 36, 8, true, true, 'Frigo calici', true),
+    (p_owner, 'Aglianico', 'Villa Matilde', 'Falerno del Massico DOC', 'rosso', 'Campania', 2020, 14, 5, 6, 11, 42, 10, true, true, 'Scaffale R2', true),
+    (p_owner, 'Taurasi Radici', 'Mastroberardino', 'Taurasi DOCG', 'rosso', 'Campania', 2016, 6, 0, 4, 32, 98, null, true, false, 'Cella R1', true),
+    (p_owner, 'Barolo Bricco Boschis', 'Cavallotto', 'Barolo DOCG', 'rosso', 'Piemonte', 2017, 2, 0, 3, 55, 150, null, true, false, 'Cella R3', true),
+    (p_owner, 'Passito di Pantelleria Ben Ryé', 'Donnafugata', 'Passito di Pantelleria DOC', 'dolce', 'Sicilia', 2020, 5, 2, 3, 28, 75, 12, true, true, 'Frigo calici', true);
+  update public.ca_vini set formato = '0,375 l', calici_bottiglia = 5 where owner_id = p_owner and demo and nome like 'Passito%';
+  insert into public.ca_movimenti(owner_id, vino_id, at, tipo, bottiglie, calici, valore, nota, demo)
+    select p_owner, id, now() - (g || ' days')::interval, case when g % 3 = 0 then 'calice' else 'vendita' end, case when g % 3 = 0 then 0 else -1 end, case when g % 3 = 0 then -2 else 0 end, -costo, 'Servizio', true
+    from public.ca_vini, generate_series(1, 6) g where owner_id = p_owner and demo and tipologia in ('bianco','rosso');
+  perform public.ca_sync_carta(p_owner);
+  select count(*) into n from public.ca_vini where owner_id = p_owner and demo;
+  return n;
+end $$;
+revoke all on function public.ca_demo(uuid, boolean) from public;
+grant execute on function public.ca_demo(uuid, boolean) to authenticated;
+
+do $$ declare t text; begin
+  if exists (select 1 from pg_publication where pubname = 'supabase_realtime') then
+    foreach t in array array['ca_vini','ca_movimenti'] loop
+      if not exists (select 1 from pg_publication_tables where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = t) then
+        execute format('alter publication supabase_realtime add table public.%I', t);
+      end if;
+    end loop;
+  end if;
+end $$;
+
+notify pgrst, 'reload schema';
+
+
+-- ════════════ briefing/supabase/schema.sql ════════════
+-- ═══════════════════════════════════════════════════════════════════
+--  SALA PRO — modulo BRIEFING E MISE EN PLACE
+--  Dopo servizio (e, se ci sono, prenotazioni e cantina). Si può rieseguire.
+--
+--  br_briefing       il briefing di ogni servizio: fuori carta, esauriti, note per sala e cucina, chi l'ha letto
+--  br_check_voci     le voci delle checklist (apertura, chiusura, settimanale)
+--  br_check_fatti    chi ha spuntato cosa, giorno per giorno
+--  br_dotazione      posate, tovagliato, cristalli, porcellane: quanti ce ne sono e il minimo
+--  Collegamenti: coperti, VIP, allergie e occasioni arrivano dalle Prenotazioni; gli esauriti
+--  si tolgono dalla carta del Servizio e tornano con «Ripristina».
+-- ═══════════════════════════════════════════════════════════════════
+
+create table if not exists public.br_briefing (
+  owner_id    uuid not null references auth.users(id) on delete cascade,
+  giorno      date not null,
+  servizio    text not null check (servizio in ('pranzo','cena')),
+  fuori_carta text,
+  note_sala   text,
+  note_cucina text,
+  obiettivo   text,
+  esauriti    uuid[] not null default '{}',
+  letto_da    uuid[] not null default '{}',
+  updated_by  uuid default auth.uid(),
+  updated_at  timestamptz not null default now(),
+  demo        boolean not null default false,
+  primary key (owner_id, giorno, servizio)
+);
+
+create table if not exists public.br_check_voci (
+  id         uuid primary key default gen_random_uuid(),
+  owner_id   uuid not null references auth.users(id) on delete cascade,
+  momento    text not null default 'apertura' check (momento in ('apertura','chiusura','settimanale')),
+  voce       text not null check (length(trim(voce)) between 1 and 120),
+  ordine     int not null default 0,
+  demo       boolean not null default false,
+  created_at timestamptz not null default now()
+);
+create index if not exists br_voci_owner on public.br_check_voci(owner_id, momento, ordine);
+
+create table if not exists public.br_check_fatti (
+  id        uuid primary key default gen_random_uuid(),
+  owner_id  uuid not null references auth.users(id) on delete cascade,
+  voce_id   uuid not null references public.br_check_voci(id) on delete cascade,
+  giorno    date not null,
+  fatto_da  uuid default auth.uid(),
+  nome      text,
+  fatto_il  timestamptz not null default now(),
+  unique (voce_id, giorno)
+);
+create index if not exists br_fatti_owner on public.br_check_fatti(owner_id, giorno);
+create index if not exists br_fatti_by on public.br_check_fatti(fatto_da);
+
+create table if not exists public.br_dotazione (
+  id         uuid primary key default gen_random_uuid(),
+  owner_id   uuid not null references auth.users(id) on delete cascade,
+  categoria  text not null default 'Posate',
+  nome       text not null check (length(trim(nome)) between 1 and 80),
+  quantita   int not null default 0 check (quantita >= 0),
+  minimo     int,
+  note       text,
+  contato_il timestamptz,
+  demo       boolean not null default false,
+  created_at timestamptz not null default now()
+);
+create index if not exists br_dot_owner on public.br_dotazione(owner_id, categoria, nome);
+
+alter table public.br_briefing enable row level security;
+alter table public.br_check_voci enable row level security;
+alter table public.br_check_fatti enable row level security;
+alter table public.br_dotazione enable row level security;
+-- briefing: lo leggono tutti, lo scrivono chef de rang e sopra (la lettura si segna con br_letto)
+drop policy if exists b_sel on public.br_briefing; drop policy if exists b_all on public.br_briefing;
+create policy b_sel on public.br_briefing for select to authenticated using ((owner_id = any ((select public.wl_sale(1))::uuid[])));
+create policy b_all on public.br_briefing for all to authenticated using ((owner_id = any ((select public.wl_sale(2))::uuid[]))) with check ((owner_id = any ((select public.wl_sale(2))::uuid[])));
+-- voci delle checklist: maître e admin; spuntare: tutti
+drop policy if exists cv_sel on public.br_check_voci; drop policy if exists cv_all on public.br_check_voci;
+create policy cv_sel on public.br_check_voci for select to authenticated using ((owner_id = any ((select public.wl_sale(1))::uuid[])));
+create policy cv_all on public.br_check_voci for all to authenticated using ((owner_id = any ((select public.wl_sale(4))::uuid[]))) with check ((owner_id = any ((select public.wl_sale(4))::uuid[])));
+drop policy if exists cf_sel on public.br_check_fatti; drop policy if exists cf_ins on public.br_check_fatti; drop policy if exists cf_del on public.br_check_fatti;
+create policy cf_sel on public.br_check_fatti for select to authenticated using ((owner_id = any ((select public.wl_sale(1))::uuid[])));
+create policy cf_ins on public.br_check_fatti for insert to authenticated with check ((owner_id = any ((select public.wl_sale(1))::uuid[])) and fatto_da = (select auth.uid()));
+create policy cf_del on public.br_check_fatti for delete to authenticated using (fatto_da = (select auth.uid()) or (owner_id = any ((select public.wl_sale(2))::uuid[])));
+-- dotazione: tutti contano (quantità), maître e admin aggiungono e tolgono voci
+drop policy if exists d_sel on public.br_dotazione; drop policy if exists d_ins on public.br_dotazione; drop policy if exists d_upd on public.br_dotazione; drop policy if exists d_del on public.br_dotazione;
+create policy d_sel on public.br_dotazione for select to authenticated using ((owner_id = any ((select public.wl_sale(1))::uuid[])));
+create policy d_ins on public.br_dotazione for insert to authenticated with check ((owner_id = any ((select public.wl_sale(4))::uuid[])));
+create policy d_upd on public.br_dotazione for update to authenticated using ((owner_id = any ((select public.wl_sale(1))::uuid[]))) with check ((owner_id = any ((select public.wl_sale(1))::uuid[])));
+create policy d_del on public.br_dotazione for delete to authenticated using ((owner_id = any ((select public.wl_sale(4))::uuid[])));
+revoke all on public.br_briefing, public.br_check_voci, public.br_check_fatti, public.br_dotazione from anon;
+grant select, insert, update, delete on public.br_briefing, public.br_check_voci, public.br_check_fatti, public.br_dotazione to authenticated;
+
+-- il briefing di un servizio con tutto quello che serve, prenotazioni comprese (se il modulo c'è)
+create or replace function public.br_oggi(p_owner uuid, p_giorno date, p_servizio text)
+returns jsonb language plpgsql stable security invoker set search_path = public as $$
+declare out jsonb; pr jsonb := null;
+begin
+  if to_regclass('public.pr_prenotazioni') is not null then
+    execute $q$
+      select coalesce(jsonb_agg(jsonb_build_object('id', p.id, 'ora', p.ora, 'coperti', p.coperti, 'nome', p.nome, 'tipo', p.tipo, 'occasione', p.occasione, 'allergie', p.allergie, 'note', p.note, 'stato', p.stato,
+               'tavolo', (select num from public.sv_tavoli t where t.id = p.tavolo_id), 'visite', (select visite from public.pr_ospiti o where o.id = p.ospite_id),
+               'preferenze', (select preferenze from public.pr_ospiti o where o.id = p.ospite_id)) order by p.ora), '[]'::jsonb)
+        from public.pr_prenotazioni p
+       where p.owner_id = $1 and p.giorno = $2 and p.stato in ('confermata','arrivata')
+         and (case when $3 = 'pranzo' then p.ora < '16:00' else p.ora >= '16:00' end)$q$
+      into pr using p_owner, p_giorno, p_servizio;
+  end if;
+  select jsonb_build_object(
+    'briefing', (select to_jsonb(b) from public.br_briefing b where b.owner_id = p_owner and b.giorno = p_giorno and b.servizio = p_servizio),
+    'ieri', (select to_jsonb(b) from public.br_briefing b where b.owner_id = p_owner and (b.giorno, b.servizio) < (p_giorno, p_servizio) order by b.giorno desc, b.servizio desc limit 1),
+    'prenotazioni', pr,
+    'carta', coalesce((select jsonb_agg(jsonb_build_object('id', c.id, 'nome', c.nome, 'categoria', c.categoria, 'attivo', c.attivo, 'portata', c.portata) order by c.portata, c.categoria, c.nome) from public.sv_carta c where c.owner_id = p_owner and c.portata > 0), '[]'::jsonb),
+    'voci', coalesce((select jsonb_agg(v order by v.momento, v.ordine, v.created_at) from public.br_check_voci v where v.owner_id = p_owner), '[]'::jsonb),
+    'fatti', coalesce((select jsonb_agg(f) from public.br_check_fatti f where f.owner_id = p_owner and f.giorno = p_giorno), '[]'::jsonb),
+    'dotazione', coalesce((select jsonb_agg(d order by d.categoria, d.nome) from public.br_dotazione d where d.owner_id = p_owner), '[]'::jsonb),
+    'persone', coalesce((select jsonb_agg(x) from public.brigata_people(p_owner) x), '[]'::jsonb)
+  ) into out;
+  return out;
+end $$;
+
+-- salva il briefing e applica gli esauriti alla carta (quelli tolti dalla lista tornano disponibili)
+create or replace function public.br_salva(p_owner uuid, p_giorno date, p_servizio text, p_dati jsonb)
+returns public.br_briefing language plpgsql security definer set search_path = public as $$
+declare b public.br_briefing; prima uuid[]; dopo uuid[];
+begin
+  if not public.wl_can_lead(p_owner) then raise exception 'Il briefing lo scrivono chef de rang, sommelier, maître e admin'; end if;
+  select esauriti into prima from public.br_briefing where owner_id = p_owner and giorno = p_giorno and servizio = p_servizio;
+  dopo := coalesce((select array_agg(x::uuid) from jsonb_array_elements_text(coalesce(p_dati->'esauriti', '[]'::jsonb)) x), '{}');
+  insert into public.br_briefing(owner_id, giorno, servizio, fuori_carta, note_sala, note_cucina, obiettivo, esauriti, letto_da, updated_by, updated_at)
+  values (p_owner, p_giorno, p_servizio, p_dati->>'fuori_carta', p_dati->>'note_sala', p_dati->>'note_cucina', p_dati->>'obiettivo', dopo, array[auth.uid()], auth.uid(), now())
+  on conflict (owner_id, giorno, servizio) do update set fuori_carta = excluded.fuori_carta, note_sala = excluded.note_sala, note_cucina = excluded.note_cucina, obiettivo = excluded.obiettivo,
+    esauriti = excluded.esauriti, letto_da = array[auth.uid()], updated_by = auth.uid(), updated_at = now()
+  returning * into b;
+  update public.sv_carta set attivo = false where owner_id = p_owner and id = any(dopo);
+  update public.sv_carta set attivo = true where owner_id = p_owner and id = any(coalesce(prima, '{}')) and not (id = any(dopo)) and vino_id is null;
+  return b;
+end $$;
+
+-- «letto»: chiunque della brigata
+create or replace function public.br_letto(p_owner uuid, p_giorno date, p_servizio text)
+returns boolean language plpgsql security definer set search_path = public as $$
+begin
+  if not public.wl_can_read(p_owner) then raise exception 'Non fai parte di questa sala'; end if;
+  update public.br_briefing set letto_da = array_append(array_remove(letto_da, auth.uid()), auth.uid()) where owner_id = p_owner and giorno = p_giorno and servizio = p_servizio;
+  return found;
+end $$;
+revoke all on function public.br_oggi(uuid, date, text), public.br_salva(uuid, date, text, jsonb), public.br_letto(uuid, date, text) from public;
+grant execute on function public.br_oggi(uuid, date, text), public.br_salva(uuid, date, text, jsonb), public.br_letto(uuid, date, text) to authenticated;
+
+-- una sala nuova parte con checklist e dotazione di base (si possono cambiare)
+create or replace function public.br_base(p_owner uuid)
+returns int language plpgsql security definer set search_path = public as $$
+declare n int;
+begin
+  if not public.wl_is_admin(p_owner) then raise exception 'Solo maître e admin'; end if;
+  if exists (select 1 from public.br_check_voci where owner_id = p_owner and not demo) then return 0; end if;
+  insert into public.br_check_voci(owner_id, momento, voce, ordine)
+  select p_owner, xm, xv, xo from (values
+    ('apertura','Luci, musica e temperatura della sala',1),('apertura','Tavoli apparecchiati e allineati',2),('apertura','Cristalli lucidati e controllati',3),
+    ('apertura','Posate lucidate',4),('apertura','Tovagliato e tovaglioli piegati',5),('apertura','Candele e fiori',6),('apertura','Menu e carta dei vini puliti e aggiornati',7),
+    ('apertura','Pane, burro, olio e acqua pronti',8),('apertura','Vini al calice aperti e in temperatura',9),('apertura','Stazione di servizio rifornita',10),
+    ('apertura','Briefing con la cucina fatto',11),('apertura','Bagni controllati',12),
+    ('chiusura','Tavoli sparecchiati e riapparecchiati per domani',1),('chiusura','Cristalli e posate in lavaggio',2),('chiusura','Tovagliato sporco contato e in sacco',3),
+    ('chiusura','Bottiglie aperte tappate e in frigo',4),('chiusura','Macchina del caffè pulita',5),('chiusura','Cassa chiusa',6),('chiusura','Candele spente, luci e musica spente',7),
+    ('settimanale','Inventario cantina',1),('settimanale','Conta del tovagliato con la lavanderia',2),('settimanale','Pulizia a fondo della stazione e dei carrelli',3),('settimanale','Lucidatura argenteria',4)
+  ) x(xm, xv, xo);
+  if not exists (select 1 from public.br_dotazione where owner_id = p_owner) then
+    insert into public.br_dotazione(owner_id, categoria, nome, quantita, minimo)
+    select p_owner, xc, xn, xq, xm from (values
+      ('Posate','Forchette da tavola',120,100),('Posate','Coltelli da tavola',120,100),('Posate','Cucchiai',80,60),('Posate','Posate da pesce',60,50),('Posate','Cucchiaini da dolce',80,60),
+      ('Tovagliato','Tovaglie',60,40),('Tovagliato','Coprimacchia',80,50),('Tovagliato','Tovaglioli',300,200),('Tovagliato','Torcioni',60,40),
+      ('Cristalli','Calici acqua',120,90),('Cristalli','Calici vino bianco',100,80),('Cristalli','Calici vino rosso',100,80),('Cristalli','Flûte',60,40),
+      ('Porcellane','Piatti segnaposto',70,60),('Porcellane','Piatti da pane',70,60),('Porcellane','Tazzine da caffè',50,40)
+    ) x(xc, xn, xq, xm);
+  end if;
+  get diagnostics n = row_count;
+  return n;
+end $$;
+revoke all on function public.br_base(uuid) from public;
+grant execute on function public.br_base(uuid) to authenticated;
+
+create or replace function public.br_demo(p_owner uuid, p_togli boolean default false)
+returns int language plpgsql security definer set search_path = public as $$
+begin
+  if not public.wl_is_admin(p_owner) then raise exception 'Solo maître e admin'; end if;
+  delete from public.br_briefing where owner_id = p_owner and demo;
+  if p_togli then return 0; end if;
+  perform public.br_base(p_owner);
+  insert into public.br_briefing(owner_id, giorno, servizio, fuori_carta, note_sala, note_cucina, obiettivo, esauriti, demo)
+  values (p_owner, current_date, 'cena', 'Crudo di ricciola con agrumi della Costiera — 26 €', 'Tavolo Conti (VIP): calice di benvenuto. Taylor in luna di miele: due coppe di Franciacorta al dessert.', 'Romano 6 pax compleanno: torta loro, servire a 21:30 con candelina.', 'Proporre il Fiorduva in abbinamento al pescato', '{}', true)
+  on conflict (owner_id, giorno, servizio) do nothing;
+  return 1;
+end $$;
+revoke all on function public.br_demo(uuid, boolean) from public;
+grant execute on function public.br_demo(uuid, boolean) to authenticated;
+
+do $$ declare t text; begin
+  if exists (select 1 from pg_publication where pubname = 'supabase_realtime') then
+    foreach t in array array['br_briefing','br_check_fatti','br_dotazione'] loop
       if not exists (select 1 from pg_publication_tables where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = t) then
         execute format('alter publication supabase_realtime add table public.%I', t);
       end if;
