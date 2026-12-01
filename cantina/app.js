@@ -73,6 +73,7 @@
       '<label class="fld"><span id="uL">Bottiglie</span>' + K.stepper('uQ', 1, 1, 99) + '</label>' + K.fld('Nota', '<input id="uN" maxlength="120" placeholder="Facoltativa">') +
       '<button class="btn pri wide" id="uOk">Registra</button>',
     function (sh) {
+      K.bindStepper(sh, 'uQ');
       K.bindSeg(sh, 'uT', function (v2) { d.tipo = v2; q(sh, '#uL').textContent = v2 === 'calice' ? 'Calici' : 'Bottiglie'; });
       q(sh, '#uOk').onclick = function () { var n = K.stpVal(sh, 'uQ'); this.disabled = true; muovi(v, d.tipo, d.tipo === 'calice' ? 0 : n, d.tipo === 'calice' ? n : 0, q(sh, '#uN').value, MOV[d.tipo] + ' · ' + titolo(v)); };
     });
@@ -82,6 +83,7 @@
       '<div class="grid2"><label class="fld"><span>Bottiglie arrivate</span>' + K.stepper('kQ', 6, 1, 999) + '</label>' + K.fld('Costo a bottiglia', '<input id="kC" inputmode="decimal" value="' + (v.costo != null ? String(v.costo).replace('.', ',') : '') + '" placeholder="€">') + '</div>' +
       K.fld('Fornitore o documento', '<input id="kN" maxlength="120" placeholder="Es. DDT 112 — Enoteca Rossi">') + '<button class="btn pri wide" id="kOk">' + IC.plus + 'Carica</button>',
     function (sh) {
+      K.bindStepper(sh, 'kQ');
       q(sh, '#kOk').onclick = function () {
         var c = K.num(q(sh, '#kC').value), n = K.stpVal(sh, 'kQ'); this.disabled = true;
         (c != null && c !== +v.costo ? K.patch('ca_vini', v.id, { costo: c }) : Promise.resolve()).then(function () { return muovi(v, 'carico', n, 0, q(sh, '#kN').value, '+' + n + ' ' + titolo(v)); }).catch(K.fail);
@@ -102,7 +104,7 @@
       if (q(sh, '#vEd')) q(sh, '#vEd').onclick = function () { formSheet(v); };
       if (q(sh, '#vInv')) q(sh, '#vInv').onclick = function () {
         K.sheet('<small class="sp-k">Inventario</small><h3 class="fd sp-h">' + esc(titolo(v)) + '</h3><div class="grid2"><label class="fld"><span>Bottiglie chiuse</span>' + K.stepper('iB', v.bottiglie, 0, 9999) + '</label><label class="fld"><span>Calici nella aperta</span>' + K.stepper('iC', v.calici_aperti, 0, v.calici_bottiglia) + '</label></div><button class="btn pri wide" id="iOk">Salva il conto</button>',
-          function (s2) { q(s2, '#iOk').onclick = function () { muovi(v, 'inventario', K.stpVal(s2, 'iB'), K.stpVal(s2, 'iC'), 'Inventario', 'Inventario salvato'); }; });
+          function (s2) { K.bindStepper(s2, 'iB'); K.bindStepper(s2, 'iC'); q(s2, '#iOk').onclick = function () { muovi(v, 'inventario', K.stpVal(s2, 'iB'), K.stpVal(s2, 'iC'), 'Inventario', 'Inventario salvato'); }; });
       };
     }, { tall: mv.length > 3 });
   }

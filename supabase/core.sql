@@ -229,4 +229,19 @@ do $$ begin
   end if;
 end $$;
 
+-- ─── VERSIONI DEGLI SQL ─────────────────────────────────────────────
+-- Ogni file SQL, alla fine, scrive qui la sua versione. L'app (core/moduli.js, SALA_SCHEMA) sa quale le serve:
+-- se il database è indietro, la home del titolare dice di rilanciare supabase/tutto.sql.
+create table if not exists public.sala_schema (
+  file       text primary key,
+  versione   int not null,
+  at         timestamptz not null default now()
+);
+alter table public.sala_schema enable row level security;
+drop policy if exists sch_sel on public.sala_schema;
+create policy sch_sel on public.sala_schema for select to authenticated using (true);
+revoke all on public.sala_schema from anon;
+grant select on public.sala_schema to authenticated;
+insert into public.sala_schema(file, versione) values ('core', 1) on conflict (file) do update set versione = excluded.versione, at = now();
+
 notify pgrst, 'reload schema';

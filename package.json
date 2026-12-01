@@ -5,6 +5,7 @@
   "scripts": {
     "sql": "node scripts/sql.mjs",
     "test": "node tests/smoke.mjs",
-    "test:sql": "bash tests/sql.sh"
+    "test:sql": "bash tests/sql.sh",
+    "test:reale": "node tests/reale.mjs"
   }
 }

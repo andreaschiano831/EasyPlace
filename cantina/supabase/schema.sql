@@ -211,5 +211,6 @@ do $$ declare t text; begin
   end if;
 end $$;
 
+insert into public.sala_schema(file, versione) values ('cantina', 1) on conflict (file) do update set versione = excluded.versione, at = now();
 notify pgrst, 'reload schema';
 -- ═══ Fine: se vedi questa riga hai copiato tutto ═══

@@ -1,6 +1,6 @@
 -- ═══ SALA PRO — TUTTO IL DATABASE ═══
 -- FILE GENERATO da scripts/sql.mjs: incollalo intero in Supabase → SQL Editor → Run. Si può rilanciare.
--- Contiene, in ordine: supabase/core.sql, servizio/supabase/schema.sql, prenotazioni/supabase/schema.sql, cantina/supabase/schema.sql, briefing/supabase/schema.sql
+-- Contiene, in ordine: supabase/core.sql, servizio/supabase/schema.sql, prenotazioni/supabase/schema.sql, cantina/supabase/schema.sql, briefing/supabase/schema.sql, supabase/eventi.sql, supabase/giornata.sql, supabase/prestazioni.sql
 
 -- ════════════ supabase/core.sql ════════════
 -- ═══════════════════════════════════════════════════════════════════
@@ -233,6 +233,21 @@ do $$ begin
     alter publication supabase_realtime add table public.sala_ranghi;
   end if;
 end $$;
+
+-- ─── VERSIONI DEGLI SQL ─────────────────────────────────────────────
+-- Ogni file SQL, alla fine, scrive qui la sua versione. L'app (core/moduli.js, SALA_SCHEMA) sa quale le serve:
+-- se il database è indietro, la home del titolare dice di rilanciare supabase/tutto.sql.
+create table if not exists public.sala_schema (
+  file       text primary key,
+  versione   int not null,
+  at         timestamptz not null default now()
+);
+alter table public.sala_schema enable row level security;
+drop policy if exists sch_sel on public.sala_schema;
+create policy sch_sel on public.sala_schema for select to authenticated using (true);
+revoke all on public.sala_schema from anon;
+grant select on public.sala_schema to authenticated;
+insert into public.sala_schema(file, versione) values ('core', 1) on conflict (file) do update set versione = excluded.versione, at = now();
 
 notify pgrst, 'reload schema';
 
@@ -650,6 +665,7 @@ do $$ declare t text; begin
   end if;
 end $$;
 
+insert into public.sala_schema(file, versione) values ('servizio', 1) on conflict (file) do update set versione = excluded.versione, at = now();
 notify pgrst, 'reload schema';
 
 
@@ -805,6 +821,7 @@ do $$ declare t text; begin
   end if;
 end $$;
 
+insert into public.sala_schema(file, versione) values ('prenotazioni', 1) on conflict (file) do update set versione = excluded.versione, at = now();
 notify pgrst, 'reload schema';
 
 
@@ -1022,6 +1039,7 @@ do $$ declare t text; begin
   end if;
 end $$;
 
+insert into public.sala_schema(file, versione) values ('cantina', 1) on conflict (file) do update set versione = excluded.versione, at = now();
 notify pgrst, 'reload schema';
 
 
@@ -1156,7 +1174,7 @@ begin
   insert into public.br_briefing(owner_id, giorno, servizio, fuori_carta, note_sala, note_cucina, obiettivo, esauriti, letto_da, updated_by, updated_at)
   values (p_owner, p_giorno, p_servizio, p_dati->>'fuori_carta', p_dati->>'note_sala', p_dati->>'note_cucina', p_dati->>'obiettivo', dopo, array[auth.uid()], auth.uid(), now())
   on conflict (owner_id, giorno, servizio) do update set fuori_carta = excluded.fuori_carta, note_sala = excluded.note_sala, note_cucina = excluded.note_cucina, obiettivo = excluded.obiettivo,
-    esauriti = excluded.esauriti, letto_da = array[auth.uid()], updated_by = auth.uid(), updated_at = now()
+    esauriti = excluded.esauriti, letto_da = array[auth.uid()], updated_by = auth.uid(), updated_at = now(), demo = false
   returning * into b;
   update public.sv_carta set attivo = false where owner_id = p_owner and id = any(dopo);
   update public.sv_carta set attivo = true where owner_id = p_owner and id = any(coalesce(prima, '{}')) and not (id = any(dopo)) and vino_id is null;
@@ -1231,6 +1249,373 @@ do $$ declare t text; begin
   end if;
 end $$;
 
+insert into public.sala_schema(file, versione) values ('briefing', 1) on conflict (file) do update set versione = excluded.versione, at = now();
+notify pgrst, 'reload schema';
+
+
+-- ════════════ supabase/eventi.sql ════════════
+-- ═══════════════════════════════════════════════════════════════════
+--  SALA PRO — EVENTI TRA MODULI
+--  Dopo i moduli (servizio, prenotazioni, cantina, briefing). Si può rieseguire.
+--
+--  Ogni cosa importante che succede in sala diventa un evento in sala_eventi, scritto dal database
+--  (trigger), non dall'app: così vale per tutti i telefoni, anche se chi agisce perde la rete subito dopo.
+--  I moduli si parlano attraverso gli eventi senza dipendere l'uno dall'altro: se un modulo non c'è,
+--  i suoi trigger semplicemente non esistono.
+--    · avvisi in tempo reale su tutti i telefoni (core/avvisi.js): conto chiesto, tavolo che aspetta, vino finito…
+--    · il diario della serata nella home
+-- ═══════════════════════════════════════════════════════════════════
+
+create table if not exists public.sala_eventi (
+  id        bigint generated always as identity primary key,
+  owner_id  uuid not null references auth.users(id) on delete cascade,
+  at        timestamptz not null default now(),
+  modulo    text not null,
+  tipo      text not null,
+  livello   text not null default 'info' check (livello in ('info','avviso','urgente')),
+  titolo    text not null,
+  testo     text,
+  tavolo    text,
+  rif       uuid,
+  by_user   uuid default auth.uid(),
+  dati      jsonb not null default '{}'::jsonb
+);
+create index if not exists sala_eventi_owner on public.sala_eventi(owner_id, at desc);
+create index if not exists sala_eventi_by on public.sala_eventi(by_user);
+
+alter table public.sala_eventi enable row level security;
+drop policy if exists e_sel on public.sala_eventi;
+create policy e_sel on public.sala_eventi for select to authenticated using ((owner_id = any ((select public.wl_sale(1))::uuid[])));
+revoke all on public.sala_eventi from anon;
+grant select on public.sala_eventi to authenticated;
+
+-- scrive un evento (solo dai trigger e dalle funzioni del database) e tiene la tabella leggera: 45 giorni
+create or replace function public.sala_evento(p_owner uuid, p_modulo text, p_tipo text, p_livello text, p_titolo text, p_testo text default null, p_tavolo text default null, p_rif uuid default null, p_dati jsonb default '{}'::jsonb)
+returns void language plpgsql security definer set search_path = public as $$
+begin
+  insert into public.sala_eventi(owner_id, modulo, tipo, livello, titolo, testo, tavolo, rif, dati) values (p_owner, p_modulo, p_tipo, p_livello, left(p_titolo, 140), left(p_testo, 400), p_tavolo, p_rif, coalesce(p_dati, '{}'::jsonb));
+  if random() < 0.02 then delete from public.sala_eventi where owner_id = p_owner and at < now() - interval '45 days'; end if;
+end $$;
+revoke all on function public.sala_evento(uuid, text, text, text, text, text, text, uuid, jsonb) from public, anon, authenticated;
+
+-- ── Servizio: tavoli aperti, marce, conti, chiusure ──
+create or replace function public.ev_sedute() returns trigger language plpgsql security definer set search_path = public as $$
+declare tot numeric;
+begin
+  if new.demo and tg_op = 'INSERT' then return new; end if;   -- i dati demo appena caricati non fanno rumore; quello che ci fai dopo sì
+  if tg_op = 'INSERT' then
+    perform public.sala_evento(new.owner_id, 'servizio', 'aperto', 'info', 'Tavolo ' || coalesce(new.tavolo_num, '?') || ' aperto', new.coperti || ' coperti' || coalesce(' · ' || new.nome, '') || case when array_length(new.allergie, 1) > 0 then ' · allergie: ' || array_to_string(new.allergie, ', ') else '' end, new.tavolo_num, new.id);
+    return new;
+  end if;
+  if new.portata_marcia > old.portata_marcia then
+    perform public.sala_evento(new.owner_id, 'servizio', 'marcia', 'info', 'Tavolo ' || coalesce(new.tavolo_num, '?') || ': marcia la ' || new.portata_marcia || 'ª', null, new.tavolo_num, new.id, jsonb_build_object('portata', new.portata_marcia));
+  end if;
+  if new.stato = 'conto' and old.stato <> 'conto' then
+    perform public.sala_evento(new.owner_id, 'servizio', 'conto', 'avviso', 'Tavolo ' || coalesce(new.tavolo_num, '?') || ' chiede il conto', '€ ' || to_char(coalesce(new.totale, 0), 'FM999G990D00'), new.tavolo_num, new.id, jsonb_build_object('totale', new.totale));
+  elsif new.stato = 'chiuso' and old.stato <> 'chiuso' then
+    perform public.sala_evento(new.owner_id, 'servizio', 'chiuso', 'info', 'Tavolo ' || coalesce(new.tavolo_num, '?') || ' chiuso', '€ ' || to_char(coalesce(new.totale, 0), 'FM999G990D00') || ' · ' || new.coperti || ' coperti · ' || greatest(1, round(extract(epoch from (now() - new.aperta_il)) / 60)) || ' minuti', new.tavolo_num, new.id, jsonb_build_object('totale', new.totale, 'coperti', new.coperti));
+  end if;
+  if new.tavolo_id is distinct from old.tavolo_id and new.stato <> 'chiuso' then
+    perform public.sala_evento(new.owner_id, 'servizio', 'spostato', 'info', 'Tavolo ' || coalesce(old.tavolo_num, '?') || ' spostato sul ' || coalesce(new.tavolo_num, '?'), coalesce(new.nome, null), new.tavolo_num, new.id);
+  end if;
+  return new;
+end $$;
+drop trigger if exists ev_sedute on public.sv_sedute;
+create trigger ev_sedute after insert or update on public.sv_sedute for each row execute function public.ev_sedute();
+
+-- ── Prenotazioni: nuove (per oggi e i prossimi giorni), arrivi, no show, cancellazioni ──
+do $$ begin
+  if to_regclass('public.pr_prenotazioni') is null then return; end if;
+  execute $f$
+  create or replace function public.ev_prenotazioni() returns trigger language plpgsql security definer set search_path = public as $b$
+  declare quando text;
+  begin
+    if new.demo and tg_op = 'INSERT' then return new; end if;   -- i dati demo appena caricati non fanno rumore; quello che ci fai dopo sì
+    quando := case when new.giorno = current_date then 'oggi' when new.giorno = current_date + 1 then 'domani' else to_char(new.giorno, 'DD/MM') end || ' alle ' || to_char(new.ora, 'HH24:MI');
+    if tg_op = 'INSERT' then
+      if new.giorno >= current_date and coalesce(new.canale, '') <> 'Walk-in' then
+        perform public.sala_evento(new.owner_id, 'prenotazioni', case when new.stato = 'attesa' then 'attesa' else 'nuova' end, case when new.giorno = current_date then 'avviso' else 'info' end,
+          case when new.stato = 'attesa' then 'In lista d’attesa: ' else 'Nuova prenotazione: ' end || new.nome || ', ' || new.coperti, quando || case when new.tipo = 'vip' then ' · VIP' else '' end || case when array_length(new.allergie, 1) > 0 then ' · allergie: ' || array_to_string(new.allergie, ', ') else '' end, null, new.id);
+      end if;
+      return new;
+    end if;
+    if new.stato is distinct from old.stato then
+      if new.stato = 'arrivata' then perform public.sala_evento(new.owner_id, 'prenotazioni', 'arrivo', 'info', new.nome || ' è arrivato', new.coperti || ' coperti', (select num from public.sv_tavoli where id = new.tavolo_id), new.id);
+      elsif new.stato = 'no_show' then perform public.sala_evento(new.owner_id, 'prenotazioni', 'no_show', 'info', 'No show: ' || new.nome, quando, null, new.id);
+      elsif new.stato = 'cancellata' then perform public.sala_evento(new.owner_id, 'prenotazioni', 'cancellata', case when new.giorno = current_date then 'avviso' else 'info' end, 'Cancellata: ' || new.nome || ', ' || new.coperti, quando, null, new.id);
+      end if;
+    end if;
+    return new;
+  end $b$;
+  $f$;
+  drop trigger if exists ev_prenotazioni on public.pr_prenotazioni;
+  create trigger ev_prenotazioni after insert or update on public.pr_prenotazioni for each row execute function public.ev_prenotazioni();
+end $$;
+
+-- ── Cantina: scorta minima superata, vino finito ──
+do $$ begin
+  if to_regclass('public.ca_vini') is null then return; end if;
+  execute $f$
+  create or replace function public.ev_cantina() returns trigger language plpgsql security definer set search_path = public as $b$
+  begin
+    if new.demo and tg_op = 'INSERT' then return new; end if;   -- i dati demo appena caricati non fanno rumore; quello che ci fai dopo sì
+    if new.bottiglie <= 0 and old.bottiglie > 0 and new.calici_aperti = 0 then
+      perform public.sala_evento(new.owner_id, 'cantina', 'finito', 'avviso', 'Finito: ' || new.nome || coalesce(' ' || new.annata, ''), 'Non si può più ordinare dalla carta', null, new.id);
+    elsif new.minimo is not null and new.bottiglie <= new.minimo and old.bottiglie > new.minimo then
+      perform public.sala_evento(new.owner_id, 'cantina', 'scorta', 'info', 'Sotto scorta: ' || new.nome || coalesce(' ' || new.annata, ''), new.bottiglie || ' bottiglie (minimo ' || new.minimo || ')', null, new.id);
+    end if;
+    return new;
+  end $b$;
+  $f$;
+  drop trigger if exists ev_cantina on public.ca_vini;
+  create trigger ev_cantina after update of bottiglie on public.ca_vini for each row execute function public.ev_cantina();
+end $$;
+
+-- ── Briefing pubblicato ──
+do $$ begin
+  if to_regclass('public.br_briefing') is null then return; end if;
+  execute $f$
+  create or replace function public.ev_briefing() returns trigger language plpgsql security definer set search_path = public as $b$
+  begin
+    if new.demo and tg_op = 'INSERT' then return new; end if;   -- i dati demo appena caricati non fanno rumore; quello che ci fai dopo sì
+    if tg_op = 'UPDATE' and new.updated_at = old.updated_at then return new; end if;   -- solo «letto»
+    perform public.sala_evento(new.owner_id, 'briefing', 'briefing', 'avviso', 'Briefing ' || case when new.servizio = 'pranzo' then 'del pranzo' else 'della cena' end || ' pubblicato',
+      case when array_length(new.esauriti, 1) > 0 then array_length(new.esauriti, 1) || ' esauriti tolti dalla carta' else coalesce(left(new.obiettivo, 120), 'Leggilo prima del servizio') end, null, null, jsonb_build_object('giorno', new.giorno, 'servizio', new.servizio));
+    return new;
+  end $b$;
+  $f$;
+  drop trigger if exists ev_briefing on public.br_briefing;
+  create trigger ev_briefing after insert or update on public.br_briefing for each row execute function public.ev_briefing();
+end $$;
+
+-- il diario: gli ultimi eventi della sala
+create or replace function public.sala_diario(p_owner uuid, p_limite int default 40)
+returns setof public.sala_eventi language sql stable security invoker set search_path = public as $$
+  select * from public.sala_eventi where owner_id = p_owner order by at desc limit least(greatest(p_limite, 1), 200);
+$$;
+revoke all on function public.sala_diario(uuid, int) from public;
+grant execute on function public.sala_diario(uuid, int) to authenticated;
+
+do $$ begin
+  if exists (select 1 from pg_publication where pubname = 'supabase_realtime')
+     and not exists (select 1 from pg_publication_tables where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = 'sala_eventi') then
+    alter publication supabase_realtime add table public.sala_eventi;
+  end if;
+end $$;
+
+insert into public.sala_schema(file, versione) values ('eventi', 1) on conflict (file) do update set versione = excluded.versione, at = now();
+notify pgrst, 'reload schema';
+
+
+-- ════════════ supabase/giornata.sql ════════════
+-- ═══════════════════════════════════════════════════════════════════
+--  SALA PRO — CHIUSURA DI GIORNATA E COLLEGAMENTO CON LA CUCINA
+--  Dopo i moduli. Si può rieseguire.
+--
+--  sala_giorno(ts)            il giorno di servizio di un momento: ora italiana, e fino alle 5 del mattino
+--                             conta ancora la sera prima (il tavolo chiuso all'una è della cena)
+--  sala_chiusura(owner, g)    il riepilogo del giorno: incasso, coperti, servizi, venduto, vini, prenotazioni
+--  sala_chiavi                chiavi per leggere il riepilogo da fuori (Chef's Organizer, commercialista…),
+--                             salvate solo come impronta (sha256): la chiave si vede una volta sola
+--  sala_chiusura_chiave(k, g) il riepilogo con la chiave, per /api/riepilogo (anche senza accesso)
+-- ═══════════════════════════════════════════════════════════════════
+
+create or replace function public.sala_giorno(ts timestamptz)
+returns date language sql immutable as $$ select ((ts at time zone 'Europe/Rome') - interval '5 hours')::date $$;
+create or replace function public.sala_oggi()
+returns date language sql stable as $$ select public.sala_giorno(now()) $$;
+
+-- «oggi» del Servizio: giorno di servizio italiano, non il giorno UTC del server
+create or replace function public.sv_stato(p_owner uuid)
+returns jsonb language sql stable security invoker set search_path = public as $$
+  select jsonb_build_object(
+    'zone',   coalesce((select jsonb_agg(z order by z.ordine, z.created_at) from public.sv_zone z where z.owner_id = p_owner), '[]'::jsonb),
+    'tavoli', coalesce((select jsonb_agg(t order by t.num) from public.sv_tavoli t where t.owner_id = p_owner), '[]'::jsonb),
+    'carta',  coalesce((select jsonb_agg(c order by c.portata, c.categoria, c.ordine, c.nome) from public.sv_carta c where c.owner_id = p_owner), '[]'::jsonb),
+    'sedute', coalesce((select jsonb_agg(s order by s.aperta_il) from public.sv_sedute s where s.owner_id = p_owner and s.stato <> 'chiuso'), '[]'::jsonb),
+    'righe',  coalesce((select jsonb_agg(r order by r.portata, r.created_at) from public.sv_righe r join public.sv_sedute s on s.id = r.seduta_id where r.owner_id = p_owner and s.stato <> 'chiuso'), '[]'::jsonb),
+    'oggi',   (select jsonb_build_object('tavoli', count(*), 'coperti', coalesce(sum(coperti), 0), 'incasso', coalesce(sum(totale), 0))
+                 from public.sv_sedute where owner_id = p_owner and stato = 'chiuso' and chiusa_il >= now() - interval '30 hours' and public.sala_giorno(chiusa_il) = public.sala_oggi())
+  );
+$$;
+
+create index if not exists sv_sedute_chiuse on public.sv_sedute(owner_id, chiusa_il) where stato = 'chiuso';
+
+-- i tavoli chiusi in un giorno di servizio
+create or replace function public._sala_sedute(p_owner uuid, p_giorno date)
+returns table(id uuid, coperti int, totale numeric, aperta_il timestamptz, chiusa_il timestamptz, servizio text)
+language sql stable security definer set search_path = public as $$
+  select s.id, s.coperti, coalesce(s.totale, 0), s.aperta_il, s.chiusa_il,
+         case when extract(hour from s.aperta_il at time zone 'Europe/Rome') between 5 and 15 then 'pranzo' else 'cena' end
+    from public.sv_sedute s
+   where s.owner_id = p_owner and s.stato = 'chiuso'
+     and s.chiusa_il >= (p_giorno::timestamp + interval '5 hours') at time zone 'Europe/Rome'
+     and s.chiusa_il <  (p_giorno::timestamp + interval '29 hours') at time zone 'Europe/Rome';
+$$;
+revoke all on function public._sala_sedute(uuid, date) from public, anon, authenticated;
+
+-- il riepilogo vero e proprio (interno: lo chiamano solo le due funzioni pubbliche qui sotto)
+create or replace function public._sala_chiusura(p_owner uuid, p_giorno date)
+returns jsonb language plpgsql stable security definer set search_path = public as $$
+declare tot jsonb; serv jsonb; ven jsonb; vin jsonb := '[]'::jsonb; pr jsonb := null; aperti jsonb; has_vini boolean;
+begin
+  select jsonb_build_object('tavoli', count(*), 'coperti', coalesce(sum(coperti), 0), 'incasso', coalesce(sum(totale), 0),
+           'medio_coperto', case when sum(coperti) > 0 then round(sum(totale) / sum(coperti), 2) end,
+           'medio_tavolo', case when count(*) > 0 then round(sum(totale) / count(*), 2) end,
+           'minuti_medi', round(avg(extract(epoch from (chiusa_il - aperta_il)) / 60)))
+    into tot from public._sala_sedute(p_owner, p_giorno);
+  select coalesce(jsonb_agg(x order by x->>'servizio' desc), '[]'::jsonb) into serv from (
+    select jsonb_build_object('servizio', servizio, 'tavoli', count(*), 'coperti', sum(coperti), 'incasso', sum(totale)) x from public._sala_sedute(p_owner, p_giorno) group by servizio) q;
+  -- venduto: piatti, bevande e vini dei tavoli chiusi
+  select coalesce(jsonb_agg(x order by (x->>'qta')::int desc, x->>'nome'), '[]'::jsonb) into ven from (
+    select jsonb_build_object('nome', r.nome, 'categoria', coalesce(c.categoria, 'Fuori carta'), 'portata', min(r.portata), 'qta', sum(r.qta), 'importo', sum(r.qta * coalesce(r.prezzo, 0))) x
+      from public.sv_righe r join public._sala_sedute(p_owner, p_giorno) s on s.id = r.seduta_id left join public.sv_carta c on c.id = r.carta_id
+     group by r.nome, coalesce(c.categoria, 'Fuori carta')) q;
+  -- vini (se c'è la Cantina): bottiglie e calici venduti dalle comande
+  select exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'sv_carta' and column_name = 'vino_id') into has_vini;
+  if has_vini then
+    execute $q$ select coalesce(jsonb_agg(x order by x->>'nome'), '[]'::jsonb) from (
+        select jsonb_build_object('nome', v.nome || coalesce(' ' || v.annata, ''), 'bottiglie', coalesce(sum(r.qta) filter (where not c.calice), 0), 'calici', coalesce(sum(r.qta) filter (where c.calice), 0), 'importo', sum(r.qta * coalesce(r.prezzo, 0))) x
+          from public.sv_righe r join public._sala_sedute($1, $2) s on s.id = r.seduta_id join public.sv_carta c on c.id = r.carta_id join public.ca_vini v on v.id = c.vino_id
+         group by v.nome, v.annata) q $q$
+      into vin using p_owner, p_giorno;
+  end if;
+  if to_regclass('public.pr_prenotazioni') is not null then
+    execute $q$ select jsonb_build_object('totale', count(*) filter (where canale is distinct from 'Walk-in' and stato <> 'attesa'), 'arrivate', count(*) filter (where stato = 'arrivata' and canale is distinct from 'Walk-in'),
+        'no_show', count(*) filter (where stato = 'no_show'), 'cancellate', count(*) filter (where stato = 'cancellata'), 'walk_in', count(*) filter (where canale = 'Walk-in'),
+        'coperti_prenotati', coalesce(sum(coperti) filter (where stato in ('confermata','arrivata') and canale is distinct from 'Walk-in'), 0))
+      from public.pr_prenotazioni where owner_id = $1 and giorno = $2 $q$ into pr using p_owner, p_giorno;
+  end if;
+  select jsonb_build_object('tavoli', count(*), 'coperti', coalesce(sum(coperti), 0)) into aperti from public.sv_sedute where owner_id = p_owner and stato <> 'chiuso' and public.sala_giorno(aperta_il) = p_giorno;
+  return jsonb_build_object('giorno', p_giorno, 'totale', tot, 'servizi', serv, 'venduto', ven, 'vini', coalesce(vin, '[]'::jsonb), 'prenotazioni', pr, 'ancora_aperti', aperti,
+    'locale', (select brand_name from public.user_settings where user_id = p_owner), 'creato_il', now());
+end $$;
+revoke all on function public._sala_chiusura(uuid, date) from public, anon, authenticated;
+
+create or replace function public.sala_chiusura(p_owner uuid, p_giorno date default null)
+returns jsonb language plpgsql security definer set search_path = public as $$
+begin
+  if not public.wl_can_read(p_owner) then raise exception 'Non fai parte di questa sala'; end if;
+  return public._sala_chiusura(p_owner, coalesce(p_giorno, public.sala_oggi()));
+end $$;
+revoke all on function public.sala_chiusura(uuid, date) from public;
+grant execute on function public.sala_chiusura(uuid, date) to authenticated;
+
+-- ─── CHIAVI PER IL COLLEGAMENTO ────────────────────────────────────
+create table if not exists public.sala_chiavi (
+  id          uuid primary key default gen_random_uuid(),
+  owner_id    uuid not null references auth.users(id) on delete cascade,
+  nome        text not null default 'Cucina',
+  impronta    text not null unique,
+  creata_il   timestamptz not null default now(),
+  creata_da   uuid default auth.uid(),
+  ultimo_uso  timestamptz,
+  usi         int not null default 0,
+  revocata    boolean not null default false
+);
+create index if not exists sala_chiavi_owner on public.sala_chiavi(owner_id);
+create index if not exists sala_chiavi_da on public.sala_chiavi(creata_da);
+alter table public.sala_chiavi enable row level security;
+revoke all on public.sala_chiavi from anon, authenticated;   -- solo dalle funzioni: l'impronta non esce mai
+
+create or replace function public.sala_chiave_nuova(p_owner uuid, p_nome text default 'Cucina')
+returns text language plpgsql security definer set search_path = public as $$
+declare k text := 'sp_' || replace(gen_random_uuid()::text || gen_random_uuid()::text, '-', '');
+begin
+  if not public.wl_is_admin(p_owner) then raise exception 'Solo titolare, admin e maître creano collegamenti'; end if;
+  insert into public.sala_chiavi(owner_id, nome, impronta) values (p_owner, left(coalesce(nullif(trim(p_nome), ''), 'Cucina'), 60), encode(sha256(convert_to(k, 'UTF8')), 'hex'));
+  return k;
+end $$;
+create or replace function public.sala_chiavi_elenco(p_owner uuid)
+returns table(id uuid, nome text, creata_il timestamptz, ultimo_uso timestamptz, usi int)
+language sql stable security definer set search_path = public as $$
+  select c.id, c.nome, c.creata_il, c.ultimo_uso, c.usi from public.sala_chiavi c where c.owner_id = p_owner and not c.revocata and public.wl_is_admin(p_owner) order by c.creata_il;
+$$;
+create or replace function public.sala_chiave_revoca(p_id uuid)
+returns boolean language plpgsql security definer set search_path = public as $$
+declare o uuid;
+begin
+  select owner_id into o from public.sala_chiavi where id = p_id;
+  if o is null or not public.wl_is_admin(o) then raise exception 'Collegamento non trovato'; end if;
+  update public.sala_chiavi set revocata = true where id = p_id;
+  return true;
+end $$;
+-- il riepilogo con la chiave: per /api/riepilogo (la chiama il server con la chiave pubblica)
+create or replace function public.sala_chiusura_chiave(p_chiave text, p_giorno date default null)
+returns jsonb language plpgsql security definer set search_path = public as $$
+declare c public.sala_chiavi;
+begin
+  select * into c from public.sala_chiavi where impronta = encode(sha256(convert_to(coalesce(p_chiave, ''), 'UTF8')), 'hex') and not revocata;
+  if c.id is null then raise exception 'Chiave non valida' using errcode = '28000'; end if;
+  update public.sala_chiavi set ultimo_uso = now(), usi = usi + 1 where id = c.id;
+  return public._sala_chiusura(c.owner_id, coalesce(p_giorno, public.sala_oggi()));
+end $$;
+revoke all on function public.sala_chiave_nuova(uuid, text), public.sala_chiavi_elenco(uuid), public.sala_chiave_revoca(uuid), public.sala_chiusura_chiave(text, date) from public;
+grant execute on function public.sala_chiave_nuova(uuid, text), public.sala_chiavi_elenco(uuid), public.sala_chiave_revoca(uuid) to authenticated;
+grant execute on function public.sala_chiusura_chiave(text, date) to anon, authenticated;
+
+insert into public.sala_schema(file, versione) values ('giornata', 1) on conflict (file) do update set versione = excluded.versione, at = now();
+notify pgrst, 'reload schema';
+
+
+-- ════════════ supabase/prestazioni.sql ════════════
+-- ═══════════════════════════════════════════════════════════════════
+--  SALA PRO — INTEGRITÀ, VELOCITÀ E SALUTE DEL DATABASE
+--  SEMPRE PER ULTIMO (supabase/tutto.sql lo mette già in fondo). Si può rieseguire.
+--
+--  · integrità: un dato non può puntare a un dato di un altro locale (tavolo, zona, carta, ospite, vino…),
+--    anche se qualcuno scrivesse direttamente al database con un id preso altrove
+--  · velocità: indici sulle ricerche di ogni giorno
+--  · salute: sala_salute() dice all'app quali SQL sono installati e in che versione
+-- ═══════════════════════════════════════════════════════════════════
+
+-- ─── STESSO LOCALE ────────────────────────────────────────────────
+-- uso: trigger … execute function sala_stesso_locale('colonna', 'tabella_collegata')
+create or replace function public.sala_stesso_locale() returns trigger language plpgsql security definer set search_path = public as $$
+declare col text := tg_argv[0]; tab text := tg_argv[1]; ref uuid; o uuid;
+begin
+  execute format('select ($1).%I', col) into ref using new;
+  if ref is null then return new; end if;
+  execute format('select owner_id from public.%I where id = $1', tab) into o using ref;
+  if o is distinct from new.owner_id then raise exception 'Collegamento non valido: % appartiene a un altro locale', col using errcode = '23503'; end if;
+  return new;
+end $$;
+
+do $$
+declare r record;
+begin
+  for r in select * from (values
+      ('sv_tavoli', 'zona_id', 'sv_zone'), ('sv_sedute', 'tavolo_id', 'sv_tavoli'), ('sv_righe', 'carta_id', 'sv_carta'),
+      ('pr_prenotazioni', 'tavolo_id', 'sv_tavoli'), ('pr_prenotazioni', 'ospite_id', 'pr_ospiti'), ('pr_prenotazioni', 'seduta_id', 'sv_sedute'),
+      ('ca_movimenti', 'vino_id', 'ca_vini'), ('sv_carta', 'vino_id', 'ca_vini'), ('br_check_fatti', 'voce_id', 'br_check_voci')
+    ) v(t, c, rt)
+  loop
+    if to_regclass('public.' || r.t) is null or to_regclass('public.' || r.rt) is null then continue; end if;
+    if not exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = r.t and column_name = r.c) then continue; end if;
+    execute format('drop trigger if exists %I on public.%I', 'sl_' || r.c, r.t);
+    execute format('create trigger %I before insert or update of %I, owner_id on public.%I for each row execute function public.sala_stesso_locale(%L, %L)', 'sl_' || r.c, r.c, r.t, r.c, r.rt);
+  end loop;
+end $$;
+
+-- ─── VELOCITÀ ─────────────────────────────────────────────────────
+-- le comande ancora aperte (tutto il Servizio le legge a ogni aggiornamento)
+create index if not exists sv_sedute_aperte on public.sv_sedute(owner_id) where stato <> 'chiuso';
+create index if not exists sv_righe_attesa on public.sv_righe(seduta_id) where stato <> 'servito';
+do $$ begin
+  if to_regclass('public.pr_prenotazioni') is not null then
+    create index if not exists pr_pren_confermate on public.pr_prenotazioni(owner_id, giorno, ora) where stato = 'confermata';
+  end if;
+end $$;
+
+-- ─── SALUTE ───────────────────────────────────────────────────────
+create or replace function public.sala_salute()
+returns jsonb language sql stable security invoker set search_path = public as $$
+  select jsonb_build_object('versioni', coalesce((select jsonb_object_agg(file, versione) from public.sala_schema), '{}'::jsonb), 'at', now());
+$$;
+revoke all on function public.sala_salute() from public;
+grant execute on function public.sala_salute() to authenticated;
+
+insert into public.sala_schema(file, versione) values ('prestazioni', 1) on conflict (file) do update set versione = excluded.versione, at = now();
 notify pgrst, 'reload schema';
 
 -- ═══ Fine: se vedi questa riga hai copiato tutto ═══

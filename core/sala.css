@@ -332,3 +332,8 @@ textarea{font:inherit}
 .sp-pren{display:flex;gap:12px;align-items:flex-start;padding:12px 14px;border-radius:16px;background:rgba(var(--caramel-rgb),.12);border:1px solid rgba(var(--caramel-rgb),.35);color:var(--ink)}
 .sp-pren>svg{color:var(--caramel-ink);margin-top:2px}.sp-pren span{display:flex;flex-direction:column;gap:2px}.sp-pren small{font-size:.78rem;color:var(--smoke)}
 .br-form .fld textarea{min-height:64px}
+
+/* Giornata (chiusura) */
+.sp-ven{position:relative}
+.sp-ven::before{content:"";position:absolute;left:0;bottom:0;height:2px;width:var(--p);background:linear-gradient(90deg,var(--lime2),transparent);opacity:.7}
+.sp-ven .sp-q{min-width:3ch;text-align:right}

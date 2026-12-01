@@ -80,6 +80,31 @@ r=$(asx $COMMIS commis@x.it "select public.br_salva('$CAPO', current_date, 'cena
 r=$(as $COMMIS commis@x.it "select public.br_letto('$CAPO', current_date, 'cena')"); chk "il commis segna «letto»" "$r" "t"
 r=$(as $COMMIS commis@x.it "insert into public.br_check_fatti(owner_id,voce_id,giorno) select '$CAPO',id,current_date from public.br_check_voci where owner_id='$CAPO' limit 1 returning 1"); chk "il commis spunta la checklist" "$r" "INSERT 0 1"
 r=$(as $CAPO capo@x.it "select count(*) from public.br_dotazione where owner_id='$CAPO'"); chk "dotazione di base" "$r" "16"
+# ── back end: eventi, chiusura di giornata, chiavi, integrità ──
+r=$(as $CAPO capo@x.it "select count(*) from public.sala_eventi where owner_id='$CAPO' and tipo='conto'"); chk "evento «conto chiesto» scritto dal database" "$r" "1"
+r=$(as $CAPO capo@x.it "select count(*) from public.sala_eventi where owner_id='$CAPO' and tipo in ('aperto','chiuso','marcia','spostato')" ); chk "eventi del servizio (aperture, marce, chiusure, spostamenti)" "$([ "$r" -ge 6 ] && echo ok || echo $r)" "ok"
+r=$(as $CAPO capo@x.it "select count(*) from public.sala_eventi where owner_id='$CAPO' and tipo='briefing'"); chk "evento briefing (salvato due volte, il «letto» non conta)" "$r" "2"
+r=$(as $CAPO capo@x.it "select count(*) from public.sala_eventi where tipo='finito'"); chk "evento vino finito (Barolo)" "$r" "1"
+r=$(as $COMMIS commis@x.it "select count(*) from public.sala_diario('$CAPO', 100)"); chk "il commis legge il diario" "$([ "$r" -ge 8 ] && echo ok || echo $r)" "ok"
+r=$(asx $COMMIS commis@x.it "insert into public.sala_eventi(owner_id,modulo,tipo,titolo) values ('$CAPO','x','x','falso')" | grep -c "permission denied" || true); chk "nessuno scrive eventi a mano" "$r" "1"
+r=$(as $CAPO capo@x.it "select (public.sala_chiusura('$CAPO'))->'totale'->>'incasso'"); chk "chiusura: incasso del giorno (90 + 200)" "$r" "290.00"
+r=$(as $CAPO capo@x.it "select (public.sala_chiusura('$CAPO'))->'prenotazioni'->>'arrivate'"); chk "chiusura: prenotazioni arrivate" "$r" "2"
+r=$(as $CAPO capo@x.it "select jsonb_array_length((public.sala_chiusura('$CAPO'))->'venduto')"); chk "chiusura: venduto" "$([ "$r" -ge 3 ] && echo ok || echo $r)" "ok"
+K=$(as $CAPO capo@x.it "select public.sala_chiave_nuova('$CAPO', 'Chef''s Organizer')")
+r=$(psql -X -At -d $DB -c "set role anon; select (public.sala_chiusura_chiave('$K'))->'totale'->>'coperti'" | tail -1); chk "con la chiave, senza accesso: coperti del giorno" "$r" "4"
+r=$(psql -X -At -d $DB -c "set role anon; select public.sala_chiusura_chiave('sp_sbagliata')" 2>&1 | grep -c "Chiave non valida" || true); chk "chiave sbagliata respinta" "$r" "1"
+r=$(asx $COMMIS commis@x.it "select public.sala_chiave_nuova('$CAPO')" | grep -c "Solo titolare" || true); chk "il commis non crea chiavi" "$r" "1"
+r=$(psql -X -At -d $DB -c "select count(*) from public.sala_chiavi where impronta like 'sp_%'" | tail -1); chk "la chiave è salvata solo come impronta" "$r" "0"
+KI=$(as $CAPO capo@x.it "select id from public.sala_chiavi_elenco('$CAPO')")
+as $CAPO capo@x.it "select public.sala_chiave_revoca('$KI')" >/dev/null
+r=$(psql -X -At -d $DB -c "set role anon; select public.sala_chiusura_chiave('$K')" 2>&1 | grep -c "Chiave non valida" || true); chk "chiave revocata respinta" "$r" "1"
+psql -q -X -d $DB -c "insert into auth.users(id,email) values ('33333333-3333-3333-3333-333333333333','altro@x.it') on conflict do nothing" >/dev/null
+ZA=$(psql -X -At -d $DB -c "select id from public.sv_zone where owner_id='$CAPO' limit 1" | tail -1)   # un id visto altrove
+r=$(asx 33333333-3333-3333-3333-333333333333 altro@x.it "insert into public.sv_tavoli(owner_id,num,zona_id) values ('33333333-3333-3333-3333-333333333333','X1','$ZA')" | grep -c "altro locale" || true); chk "integrità: niente tavoli nella zona di un altro locale" "$r" "1"
+r=$(as $CAPO capo@x.it "select (public.sala_salute())->'versioni'->>'prestazioni'"); chk "salute: versioni degli SQL" "$r" "1"
+# ogni collegamento (FK) e ogni owner_id ha un indice che parte da lì
+n=$(psql -X -At -d $DB -c "select string_agg(c.conrelid::regclass || '.' || a.attname, ', ') from pg_constraint c join pg_attribute a on a.attrelid=c.conrelid and a.attnum=c.conkey[1] where c.contype='f' and c.connamespace='public'::regnamespace and not exists (select 1 from pg_index i where i.indrelid=c.conrelid and i.indkey[0]=c.conkey[1])" | tail -1)
+chk "ogni collegamento ha il suo indice" "${n:-nessuno}" "nessuno"
 r=$(as $CAPO capo@x.it "select (public.sala_demo_togli('$CAPO'))->>'tolti'"); chk "togli demo" "$([ "$r" -gt 20 ] && echo ok)" "ok"
 r=$(as $CAPO capo@x.it "select count(*) from public.sv_tavoli where owner_id='$CAPO'"); chk "dopo: nessun tavolo demo" "$r" "0"
 psql -q -d postgres -c "drop database $DB" >/dev/null

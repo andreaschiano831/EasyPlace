@@ -207,6 +207,7 @@
         return;
       }
       sb = window.supabase.createClient(C.supabaseUrl, C.supabaseAnonKey, { auth: { storageKey: 'wl_auth', flowType: 'pkce', detectSessionInUrl: false, persistSession: true, autoRefreshToken: true } });
+      if (window.SPAvvisi) SPAvvisi.attach(sb, S.ws, S.uid);
       var h = (location.hash || '').replace('#', ''); if (cfg.tabs.indexOf(h) > -1) S.tab = h;
       if (cfg.cache && o.restore) { var c = lsGet(cfg.mod + '_cache:' + S.ws); if (c) { o.restore(c); S.loaded = true; } }
       K.render();

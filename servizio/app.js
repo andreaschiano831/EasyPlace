@@ -46,6 +46,7 @@
     sala: I('<circle cx="8" cy="8" r="3.2"/><circle cx="17" cy="8" r="2.4"/><rect x="5" y="14.5" width="14" height="5" rx="1.6"/>'),
     comande: I('<path d="M6 3h12v18l-3-2-3 2-3-2-3 2z"/><path d="M9 8h6M9 12h6M9 16h3"/>'),
     carta: I('<path d="M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3z"/><path d="M5 17a3 3 0 0 1 3-3h11"/><path d="M9 8h6"/>'),
+    giornata: I('<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>'), share: I('<path d="M12 3v12M7 8l5-5 5 5"/><path d="M5 13v7h14v-7"/>', 18), down: I('<path d="M12 4v12M7 11l5 5 5-5"/><path d="M5 20h14"/>', 18),
     plus: I('<path d="M12 5v14M5 12h14"/>', 18), minus: I('<path d="M5 12h14"/>', 18), close: I('<path d="M6 6l12 12M18 6L6 18"/>', 18),
     sync: I('<path d="M20 11a8 8 0 0 0-14.6-4.4L4 8"/><path d="M4 4v4h4"/><path d="M4 13a8 8 0 0 0 14.6 4.4L20 16"/><path d="M20 20v-4h-4"/>', 20),
     check: I('<path d="M5 12.5l4.2 4.2L19 7"/>', 16), chev: I('<path d="M9 6l6 6-6 6"/>', 16), back: I('<path d="M15 6l-6 6 6 6"/>', 16),
@@ -56,6 +57,7 @@
     user: I('<circle cx="12" cy="8.5" r="3.5"/><path d="M5 20a7 7 0 0 1 14 0"/>', 16),
     warn: I('<path d="M12 4l9 16H3z"/><path d="M12 10v4.5M12 17.5v.5"/>', 16),
     trash: I('<path d="M5 7h14M10 7V4.5h4V7M7 7l1 13h8l1-13"/>', 16), search: I('<circle cx="11" cy="11" r="6.5"/><path d="M16 16l4 4"/>', 18),
+    cal: I('<rect x="3.5" y="5" width="17" height="15" rx="2"/><path d="M3.5 9.5h17M8 3v4M16 3v4"/>', 17),
     broom: I('<path d="M14 4l-4 8"/><path d="M6.5 12h7l1.5 8H5z"/><path d="M8.5 16v4M11.5 16v4"/>', 16), layers: I('<path d="M12 3l9 5-9 5-9-5z"/><path d="M3 13l9 5 9-5"/>', 18)
   };
   var ALLERGENI = ['glutine', 'crostacei', 'uova', 'pesce', 'arachidi', 'soia', 'latte', 'frutta a guscio', 'sedano', 'senape', 'sesamo', 'solfiti', 'lupini', 'molluschi'];
@@ -192,8 +194,8 @@
   var COL = { prenotato: 'Prenotato', libero: 'Libero', seduto: 'Da comandare', attesa: 'Da marciare', marcia: 'In marcia', servito: 'Servito', conto: 'Conto', sporco: 'Da riapparecchiare' };
 
   /* ══════════════ AVVIO ══════════════ */
-  var TABS = ['sala', 'comande', 'carta'];
-  var TITLES = { sala: 'Sala', comande: 'Comande', carta: 'Carta' };
+  var TABS = ['sala', 'comande', 'carta', 'giornata'];
+  var TITLES = { sala: 'Sala', comande: 'Comande', carta: 'Carta', giornata: 'Giornata' };
   var rtTimer = null;
   function boot() {
     if (!C.supabaseUrl || !C.supabaseAnonKey || !window.supabase) {
@@ -201,6 +203,7 @@
       return;
     }
     sb = window.supabase.createClient(C.supabaseUrl, C.supabaseAnonKey, { auth: { storageKey: 'wl_auth', flowType: 'pkce', detectSessionInUrl: false, persistSession: true, autoRefreshToken: true } });
+    if (window.SPAvvisi) SPAvvisi.attach(sb, S.ws, S.uid);
     var h = (location.hash || '').replace('#', ''); if (TABS.indexOf(h) > -1) S.tab = h;
     paintCache(); render();
     sb.auth.getSession().then(function (r) {
@@ -223,7 +226,7 @@
   function soft() { view(); if (S.sheetRefresh && $('sheet')) S.sheetRefresh(); }
   function go(t) {
     if (S.tab === t) { window.scrollTo({ top: 0, behavior: 'smooth' }); return; }
-    S.tab = t; S.edit = false; history.replaceState(null, '', '#' + t);
+    S.tab = t; S.edit = false; if (t === 'giornata') S.chiusura = null; history.replaceState(null, '', '#' + t);
     if (document.startViewTransition && !matchMedia('(prefers-reduced-motion:reduce)').matches) document.startViewTransition(function () { render(); window.scrollTo(0, 0); });
     else { render(); window.scrollTo(0, 0); }
   }
@@ -264,7 +267,7 @@
     main.innerHTML = ''; main.appendChild(box);
     if (!S.loaded) body.innerHTML = '<div class="boot sm"><span class="spin"></span></div>';
     else if (S.missing) body.innerHTML = '<div class="empty"><div class="em-ic">' + IC.layers + '</div><h3 class="fd">Database da preparare</h3><p>Su Supabase → SQL Editor incolla e lancia <b>supabase/tutto.sql</b>, poi torna qui.</p><button class="btn pri" id="retry">Fatto, ricarica</button></div>';
-    else ({ sala: viewSala, comande: viewComande, carta: viewCarta })[S.tab](body);
+    else ({ sala: viewSala, comande: viewComande, carta: viewCarta, giornata: viewGiornata })[S.tab](body);
     if ($('retry')) $('retry').onclick = function () { load().then(view); };
     badges();
     if (!anim) window.scrollTo(0, y);
@@ -682,7 +685,7 @@
       q(sh, '#cOk').onclick = function () {
         var v = num(q(sh, '#cT').value); this.disabled = true;
         rpc('sv_conto', { p_seduta: s.id, p_chiudi: true, p_totale: v }).then(function () {
-          vib(16); S.sedute = S.sedute.filter(function (x) { return x.id !== s.id; }); t.da_riapparecchiare = true;
+          vib(16); S.chiusura = null; S.sedute = S.sedute.filter(function (x) { return x.id !== s.id; }); t.da_riapparecchiare = true;
           S.oggi.incasso = (+S.oggi.incasso || 0) + (v != null ? v : dovuto); S.oggi.coperti = (+S.oggi.coperti || 0) + s.coperti;
           closeSheet(); view(); toast('Tavolo ' + t.num + ' chiuso · ' + eur(v != null ? v : dovuto), false, { label: 'Annulla', fn: function () { toast('Per riaprirlo, aprilo di nuovo dalla mappa', true); } });
           return load();
@@ -868,6 +871,64 @@
       };
     });
   }
+
+  /* ══════════════ GIORNATA: LA CHIUSURA ══════════════ */
+  // il giorno di servizio: fino alle 5 del mattino conta ancora la sera prima (come nel database, sala_giorno)
+  function giornoServizio(d) { d = new Date((d || new Date()).getTime() - 5 * 3600e3); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
+  function giornoPiu(k, n) { var p = k.split('-'), d = new Date(+p[0], +p[1] - 1, +p[2] + n); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
+  function giornoLungo(k) { var p = k.split('-'); try { return new Date(+p[0], +p[1] - 1, +p[2]).toLocaleDateString('it-IT', { weekday: 'long', day: 'numeric', month: 'long' }); } catch (e) { return k; } }
+  function viewGiornata(el) {
+    S.gday = S.gday || giornoServizio();
+    var oggi = giornoServizio(), d = S.chiusura && S.chiusura.giorno === S.gday ? S.chiusura : null;
+    var html = '<div class="chips"><button type="button" class="chip' + (S.gday === oggi ? ' on' : '') + '" data-gd="' + oggi + '">Oggi</button><button type="button" class="chip' + (S.gday === giornoPiu(oggi, -1) ? ' on' : '') + '" data-gd="' + giornoPiu(oggi, -1) + '">Ieri</button>' +
+      '<label class="chip pr-cal">' + IC.cal + '<input type="date" id="gdSel" value="' + S.gday + '" max="' + oggi + '"></label></div>';
+    if (!d) { el.innerHTML = html + '<div class="boot sm"><span class="spin"></span></div>'; bindG(el); caricaGiornata(); return; }
+    var t = d.totale || {}, pr = d.prenotazioni, ap = d.ancora_aperti || {};
+    html += '<section class="sp-hero"><div class="sp-hero-t"><small>' + esc(giornoLungo(d.giorno)) + '</small><h2 class="fd">' + eur(t.incasso || 0) + '</h2><p>' + (t.coperti || 0) + ' coperti · ' + (t.tavoli || 0) + ' tavoli chiusi' + (t.minuti_medi ? ' · ' + t.minuti_medi + ' minuti a tavolo' : '') + '</p></div>' +
+      '<div class="sp-kpi"><div><b>' + (t.medio_coperto != null ? eur(t.medio_coperto) : '—') + '</b><span>a coperto</span></div><div><b>' + (t.medio_tavolo != null ? eur(t.medio_tavolo) : '—') + '</b><span>a tavolo</span></div><div><b>' + (pr ? pr.no_show : '—') + '</b><span>no show</span></div></div></section>';
+    if (ap.tavoli) html += '<div class="notice">' + ap.tavoli + (ap.tavoli === 1 ? ' tavolo ancora aperto' : ' tavoli ancora aperti') + ' (' + ap.coperti + ' coperti): entrano nel conto quando li chiudi.</div>';
+    if ((d.servizi || []).length) html += '<div class="sp-facts">' + d.servizi.map(function (x) { return '<span><b>' + (x.servizio === 'pranzo' ? 'Pranzo' : 'Cena') + '</b> ' + eur(x.incasso) + ' · ' + x.coperti + ' coperti</span>'; }).join('') + '</div>';
+    if (pr) html += '<h3 class="h3">Prenotazioni</h3><div class="sp-facts"><span><b>' + pr.arrivate + '</b>/' + pr.totale + ' arrivate</span><span><b>' + pr.walk_in + '</b> walk-in</span><span><b>' + pr.cancellate + '</b> cancellate</span><span><b>' + pr.no_show + '</b> no show</span></div>';
+    var ven = (d.venduto || []).filter(function (v) { return v.portata > 0; }), bev = (d.venduto || []).filter(function (v) { return v.portata === 0; });
+    var max = Math.max.apply(null, [1].concat((d.venduto || []).map(function (v) { return v.qta; })));
+    function righe(l) { return '<div class="panel sp-carta">' + l.map(function (v) { return '<div class="sp-ci2 sp-ven" style="--p:' + Math.round(v.qta / max * 100) + '%"><span class="sp-n"><b>' + esc(v.nome) + '</b><small>' + esc(v.categoria) + '</small></span><span class="sp-q">' + v.qta + '×</span><span class="sp-p">' + eur(v.importo) + '</span></div>'; }).join('') + '</div>'; }
+    if (ven.length) html += '<h3 class="h3">Piatti<small>' + ven.reduce(function (a, v) { return a + v.qta; }, 0) + '</small></h3>' + righe(ven);
+    if (bev.length) html += '<h3 class="h3">Vini e bevande<small>' + eur(bev.reduce(function (a, v) { return a + v.importo; }, 0)) + '</small></h3>' + righe(bev);
+    if (!t.tavoli && !ap.tavoli) html += '<div class="empty"><div class="em-ic">' + IC.giornata + '</div><h3 class="fd">Nessun tavolo chiuso</h3><p>La chiusura si compone da sola mentre chiudi i conti: incasso, coperti, piatti e vini venduti.</p></div>';
+    else html += '<div class="row" style="margin-top:14px"><button class="btn pri" id="gShare">' + IC.share + 'Condividi la chiusura</button><button class="btn" id="gCsv">' + IC.down + 'Scarica il venduto</button></div>';
+    el.innerHTML = html; bindG(el);
+    if ($('gShare')) $('gShare').onclick = function () { condividiChiusura(d); };
+    if ($('gCsv')) $('gCsv').onclick = function () { csvChiusura(d); };
+  }
+  function bindG(el) {
+    qa(el, '[data-gd]').forEach(function (b) { b.onclick = function () { S.gday = b.dataset.gd; S.chiusura = null; view(); }; });
+    var i = q(el, '#gdSel'); if (i) i.onchange = function () { if (this.value) { S.gday = this.value; S.chiusura = null; view(); } };
+  }
+  function caricaGiornata() {
+    var g = S.gday;
+    rpc('sala_chiusura', { p_owner: S.ws, p_giorno: g }).then(function (d) { if (S.gday !== g) return; S.chiusura = d; if (S.tab === 'giornata') view(); })
+      .catch(function (e) { if (S.tab === 'giornata') { var m = $('main'); if (m) m.innerHTML = '<div class="notice">' + esc(errText(e)) + '</div>'; } });
+  }
+  function testoChiusura(d) {
+    var t = d.totale || {}, pr = d.prenotazioni;
+    var x = 'CHIUSURA · ' + (d.locale || S.kname) + ' · ' + giornoLungo(d.giorno) + '\n' + 'Incasso ' + eur(t.incasso) + ' · ' + (t.coperti || 0) + ' coperti · ' + (t.tavoli || 0) + ' tavoli' + (t.medio_coperto != null ? ' · ' + eur(t.medio_coperto) + ' a coperto' : '') + '\n';
+    (d.servizi || []).forEach(function (s2) { x += (s2.servizio === 'pranzo' ? 'Pranzo' : 'Cena') + ': ' + eur(s2.incasso) + ', ' + s2.coperti + ' coperti\n'; });
+    if (pr) x += 'Prenotazioni: ' + pr.arrivate + '/' + pr.totale + ' arrivate, ' + pr.walk_in + ' walk-in, ' + pr.no_show + ' no show\n';
+    var ven = (d.venduto || []).slice(0, 15); if (ven.length) x += '\nVenduto:\n' + ven.map(function (v) { return '· ' + v.qta + '× ' + v.nome; }).join('\n') + '\n';
+    return x;
+  }
+  function condividiChiusura(d) {
+    var t = testoChiusura(d);
+    if (navigator.share) { navigator.share({ title: 'Chiusura', text: t }).catch(function () {}); return; }
+    if (navigator.clipboard) navigator.clipboard.writeText(t).then(function () { toast('Chiusura copiata'); }, function () { prompt('Copia la chiusura', t); }); else prompt('Copia la chiusura', t);
+  }
+  function csvChiusura(d) {
+    var r = [['Giorno', 'Nome', 'Categoria', 'Uscita', 'Quantità', 'Importo']].concat((d.venduto || []).map(function (v) { return [d.giorno, v.nome, v.categoria, v.portata, v.qta, String(v.importo).replace('.', ',')]; }));
+    var csv = '\ufeff' + r.map(function (x) { return x.map(function (c) { c = String(c == null ? '' : c); return /[;"\n]/.test(c) ? '"' + c.replace(/"/g, '""') + '"' : c; }).join(';'); }).join('\n');
+    var a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' })); a.download = 'venduto-' + d.giorno + '.csv'; document.body.appendChild(a); a.click(); setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 500);
+  }
+  // un tavolo chiuso cambia la chiusura: si ricarica se la si sta guardando
+  addEventListener('sp-evento', function (e) { if (e.detail && e.detail.tipo === 'chiuso' && S.tab === 'giornata') { S.chiusura = null; view(); } });
 
   boot();
 })();

@@ -214,6 +214,7 @@
       S.kset = { slug: st.slug || '', name: st.brand_name || k.name || '', sub: st.brand_sub || k.sub || '', logo: st.logo || k.logo || '' };
       k.name = S.kset.name; k.sub = S.kset.sub; k.logo = S.kset.logo;
       cacheMods(); saveSnap(); render();
+      if (window.SPAvvisi) SPAvvisi.attach(S.sb, S.ws, S.uid);
     });
   }
   // ranghi della brigata di sala: ognuno sceglie il suo, titolare/admin/maître li cambiano a tutti
@@ -300,6 +301,7 @@
       '<div class="svc-r"><span class="role"><i aria-hidden="true"></i>' + esc(roleLabel(S.role)) + '</span>' +
       (S.partOk !== false ? '<button type="button" class="part pbtn" id="myPart" style="--pc:' + partColor((S.partite || {})[S.uid]) + '" aria-label="Il mio rango"><i aria-hidden="true"></i><span>Il mio rango</span><b>' + esc((S.partite || {})[S.uid] || 'Scegli') + '</b><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>' : '') + '</div></section>' +
       ((S.partite || {})[S.uid] || S.partOk === false || ['chef_de_rang', 'demi_chef_de_rang', 'commis'].indexOf(S.role) < 0 ? '' : '<div class="notice">Scegli il tuo rango qui sopra: il Servizio ti mostra prima i tuoi tavoli.</div>') +
+      (isAdmin() ? '<div id="dbSal"></div>' : '') +
             (on.length
         ? '<h2 class="h2">Moduli della sala</h2><div class="stations">' + on.map(function (m, i) {
             return '<a class="station' + (on.length === 1 || (i === 0 && on.length % 2 === 1) ? ' big' : '') + '" href="' + esc(m.path) + '">' +
@@ -314,10 +316,45 @@
             return '<div class="r"><span class="ic">' + m.icona + '</span><span class="tx"><b>' + esc(m.nome) + '</b><small>' + esc(m.desc) + '</small></span>' +
               (ready ? '<a class="btn sm" href="#moduli">Attiva</a>' : (isAdmin() && off.length ? '<em>In arrivo</em>' : '')) + '</div>';
           }).join('') + '</div>'
-        : '');
+        : '') +
+      '<div id="diario"></div>';
     var mp = el.querySelector('#myPart');
     if (mp) mp.onclick = partitaSheet;
+    salute(el.querySelector('#dbSal'));
+    diario(el.querySelector('#diario'));
   }
+
+  // il database ha gli SQL che servono a questa versione dell'app? (sala_schema ↔ SALA_SCHEMA in core/moduli.js)
+  function salute(box) {
+    if (!box) return;
+    var K = 'sp_salute:' + S.ws, c = lsGet(K), want = window.SALA_SCHEMA || {};
+    function paint(v) {
+      if (!box.isConnected) return;
+      var manca = Object.keys(want).filter(function (f) { return !(v && v[f] >= want[f]); });
+      box.innerHTML = manca.length ? '<div class="notice dbsal"><b>Il database va aggiornato</b><p>Su Supabase → SQL Editor incolla e lancia <code>supabase/tutto.sql</code> (contiene tutto, nell’ordine giusto, e si può rilanciare).</p><p class="dbsal-m">Da aggiornare: ' + manca.map(function (f) { return '<code>' + esc(f) + '</code>'; }).join(' ') + '</p><button type="button" class="btn sm" id="dbSalR">Fatto, ricontrolla</button></div>' : '';
+      var r = box.querySelector('#dbSalR'); if (r) r.onclick = function () { lsSet(K, null); salute(box); };
+      return manca.length;
+    }
+    if (c && Date.now() - c.t < 6 * 3600e3 && !paint(c.v)) return;
+    rpc('sala_salute').then(function (d) { var v = (d && d.versioni) || {}; if (!paint(v)) lsSet(K, { t: Date.now(), v: v }); })
+      .catch(function (e) { if (e && (e.status === 404 || /sala_salute|Could not find/i.test(e.message || ''))) paint({}); });
+  }
+  // il diario della sala: cosa è successo nelle ultime ore, scritto dal database (supabase/eventi.sql)
+  var ICO_EV = { aperto: '◎', marcia: '🔥', conto: '€', chiuso: '✓', spostato: '⇄', nuova: '✦', attesa: '⌛', arrivo: '➜', no_show: '✕', cancellata: '✕', finito: '◍', scorta: '◍', briefing: '✎' };
+  function diario(box) {
+    if (!box) return;
+    rpc('sala_diario', { p_owner: S.ws, p_limite: 30 }).then(function (l) {
+      if (!box.isConnected) return;
+      l = (l || []).filter(function (e) { return Date.now() - new Date(e.at).getTime() < 18 * 3600e3; }).slice(0, 12);
+      if (!l.length) { box.innerHTML = ''; return; }
+      box.innerHTML = '<h2 class="h2">Diario della sala</h2><div class="card sp-diario">' + l.map(function (e) {
+        var d = new Date(e.at);
+        return '<div class="ev ' + esc(e.livello) + '"><time>' + String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0') + '</time><i aria-hidden="true">' + (ICO_EV[e.tipo] || '•') + '</i><span><b>' + esc(e.titolo) + '</b>' + (e.testo ? '<small>' + esc(e.testo) + '</small>' : '') + '</span></div>';
+      }).join('') + '</div>';
+    }).catch(function () { box.innerHTML = ''; });
+  }
+  var diarioT = null;
+  addEventListener('sp-evento', function () { clearTimeout(diarioT); diarioT = setTimeout(function () { var b = document.getElementById('diario'); if (b) diario(b); }, 600); });
 
   document.addEventListener('click', function (e) {
     var a = e.target.closest && e.target.closest('a.station');
@@ -436,9 +473,11 @@
       '<label class="l" for="kSub">Sottotitolo</label><input class="in" id="kSub" maxlength="60" value="' + esc(S.kset.sub) + '" placeholder="Es. Sala · Hotel Bellavista">' +
       (isOwner() ? '<label class="l" for="kSlug">Indirizzo personale della pagina d’accesso</label><input class="in" id="kSlug" maxlength="40" value="' + esc(S.kset.slug) + '" placeholder="es. piano-nel-cielo"><p class="n" id="slugInfo" style="margin-top:6px"></p>' : '') +
       '<button class="btn gold wide" id="kSave" style="margin-top:14px">Salva</button><p class="msg" id="kMsg"></p></div>' +
+      '<div class="card" id="kitCard"><h3 class="fd">Collegamento con la cucina</h3><p class="n">Un indirizzo privato da cui Chef’s Organizer (o il tuo commercialista) legge la chiusura di ogni giornata: incasso, coperti, pranzo e cena, piatti e vini venduti, prenotazioni e no show. Chi ha l’indirizzo legge solo il riepilogo, non entra nell’app; lo puoi revocare quando vuoi.</p>' +
+      '<div id="kitList"></div><div class="row" style="margin-top:10px"><input class="in" id="kitNome" maxlength="60" placeholder="A chi lo dai (es. Cucina, Commercialista)"><button class="btn gold" id="kitNew">Crea l’indirizzo</button></div><p class="msg" id="kitMsg"></p></div>' +
       '<div class="card" id="demoCard"><h3 class="fd">Sala demo</h3><p class="n">Carica una sala di prova per vedere subito il Servizio: due ambienti con 16 tavoli, la carta, qualche tavolo già aperto con le comande, prenotazioni di oggi e domani con schede ospite, una cantina di 9 etichette e il briefing della sera. Tutto è segnato «DEMO» e si toglie con un tocco, senza toccare i dati veri.</p>' +
       '<div class="row" style="margin-top:10px"><button class="btn gold" id="demoOn">Carica la sala demo</button><button class="btn ghost" id="demoOff" style="display:none">Togli i dati demo</button></div><p class="msg" id="demoMsg"></p></div>';
-    bindDemo();
+    bindDemo(); bindKit();
     var showSlug = function () { var s = $('kSlug') && slugify($('kSlug').value); if ($('slugInfo')) $('slugInfo').textContent = s ? location.origin + '/?a=' + s : 'Facoltativo: un indirizzo che mostra il tuo logo prima dell’accesso.'; };
     if ($('kSlug')) { $('kSlug').oninput = showSlug; showSlug(); }
     $('logoFile').onchange = function (e) {
@@ -462,6 +501,29 @@
         saveWs(); saveSnap(); render(); var m = $('kMsg'); if (m) m.textContent = 'Salvato.';
       }).catch(function (e) { $('kMsg').textContent = errText(e); $('kSave').disabled = false; });
     };
+  }
+
+  // collegamento con la cucina: chiavi per /api/riepilogo (supabase/giornata.sql). La chiave si vede una volta sola.
+  function bindKit() {
+    var list = $('kitList'), msg = $('kitMsg'); if (!list) return;
+    function url(k) { return location.origin + '/api/riepilogo?k=' + k; }
+    function carica() {
+      rpc('sala_chiavi_elenco', { p_owner: S.ws }).then(function (l) {
+        l = l || [];
+        list.innerHTML = l.map(function (c) { return '<div class="mem"><span class="who"><b>' + esc(c.nome) + '</b><small>creato il ' + new Date(c.creata_il).toLocaleDateString('it-IT') + ' · ' + (c.ultimo_uso ? 'letto ' + c.usi + (c.usi === 1 ? ' volta' : ' volte') + ', l’ultima il ' + new Date(c.ultimo_uso).toLocaleString('it-IT', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : 'mai usato') + '</small></span><button class="btn sm danger" data-rev="' + esc(c.id) + '">Revoca</button></div>'; }).join('');
+        Array.prototype.forEach.call(list.querySelectorAll('[data-rev]'), function (b) { b.onclick = function () { if (!confirm('Revocare questo indirizzo? Chi lo usa non potrà più leggere i riepiloghi.')) return; rpc('sala_chiave_revoca', { p_id: b.dataset.rev }).then(function () { msg.textContent = 'Revocato.'; carica(); }).catch(function (e) { msg.textContent = errText(e); }); }; });
+      }).catch(function (e) { list.innerHTML = /sala_chiavi|Could not find/i.test(e.message || '') ? '<p class="n">Prima esegui supabase/tutto.sql nel SQL Editor di Supabase.</p>' : ''; });
+    }
+    $('kitNew').onclick = function () {
+      var b = this; b.disabled = true; msg.textContent = 'Creo…';
+      rpc('sala_chiave_nuova', { p_owner: S.ws, p_nome: $('kitNome').value.trim() || 'Cucina' }).then(function (k) {
+        b.disabled = false; $('kitNome').value = '';
+        msg.innerHTML = '<b>Copialo adesso: non si vedrà più.</b><br><code class="kit-url">' + esc(url(k)) + '</code><br><button class="btn sm" id="kitCopy">Copia l’indirizzo</button>';
+        $('kitCopy').onclick = function () { var u = url(k); if (navigator.clipboard) navigator.clipboard.writeText(u).then(function () { $('kitCopy').textContent = 'Copiato'; }, function () { prompt('Copia l’indirizzo', u); }); else prompt('Copia l’indirizzo', u); };
+        carica();
+      }).catch(function (e) { b.disabled = false; msg.textContent = errText(e); });
+    };
+    carica();
   }
 
   // dati demo: caricati e tolti dal database (servizio/supabase/schema.sql)

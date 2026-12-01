@@ -20,6 +20,7 @@ const browser = await chromium.launch(process.env.CHROME ? { executablePath: pro
 
 async function page(path, opt = {}) {
   const ctx = await browser.newContext({ viewport: opt.tablet ? { width: 1024, height: 768 } : { width: 390, height: 844 }, isMobile: !opt.tablet, hasTouch: true, deviceScaleFactor: 2 });
+  if (opt.init) await ctx.addInitScript(opt.init);
   await ctx.addInitScript((o) => { if (o.seed) window.__SEED = 1; if (o.tema) localStorage.setItem('wl_tema', o.tema); if (o.role) localStorage.setItem('wl_ws:u1', JSON.stringify({ ws: 'boss', role: o.role })); }, opt);
   const pg = await ctx.newPage(), errs = [];
   pg.on('pageerror', (e) => errs.push(String(e.message || e)));
@@ -318,6 +319,55 @@ await step('Commis: legge il briefing e segna «letto», niente modifica', async
   await pg.click('#bRead'); await pg.waitForTimeout(500);
   if (errs.length) throw new Error(errs[0]);
   await ctx.close(); ok('Lettura del commis');
+});
+
+console.log('Back end');
+await step('Avvisi in tempo reale, diario, salute del database', async () => {
+  const { pg, errs, ctx } = await page('/servizio/', { seed: 1 });
+  await pg.evaluate(() => (window.__live.sala_eventi || []).forEach((f) => f({ new: { id: 1, owner_id: 'u1', modulo: 'servizio', tipo: 'conto', livello: 'avviso', titolo: 'Tavolo D5 chiede il conto', testo: '€ 312', by_user: 'u2', at: new Date().toISOString() } })));
+  await pg.waitForTimeout(600);
+  const b = await pg.textContent('.sp-av'); if (!/D5 chiede il conto/.test(b)) throw new Error('avviso: ' + b);
+  await shot(pg, '17-avviso');
+  await pg.click('.sp-av'); await pg.waitForTimeout(600);
+  if (!/#comande/.test(pg.url())) throw new Error('il tocco non porta alle comande: ' + pg.url());
+  // un evento mio o solo informativo non disturba
+  await pg.evaluate(() => (window.__live.sala_eventi || []).forEach((f) => f({ new: { modulo: 'servizio', tipo: 'aperto', livello: 'info', titolo: 'Tavolo 1 aperto', by_user: 'u2' } })));
+  await pg.waitForTimeout(500); if (await pg.$('.sp-av')) throw new Error('avviso per un evento informativo');
+  if (errs.length) throw new Error(errs[0]);
+  await ctx.close();
+  const h = await page('/', { init: 'window.__VERSIONI={core:1,servizio:1}' });
+  await h.pg.evaluate(() => { const d = JSON.parse(sessionStorage.getItem('__mockdb') || 'null') || { user_settings: [{ user_id: 'u1', brand_name: 'Un Piano nel Cielo' }], brigata: [], sala_moduli: [], sala_ranghi: [], sv_zone: [], sv_tavoli: [], sv_carta: [], sv_sedute: [], sv_righe: [] }; d.sala_eventi = [{ at: new Date().toISOString(), tipo: 'conto', livello: 'avviso', titolo: 'Tavolo D5 chiede il conto', testo: '€ 312' }, { at: new Date().toISOString(), tipo: 'nuova', livello: 'info', titolo: 'Nuova prenotazione: Rossi, 4' }]; sessionStorage.setItem('__mockdb', JSON.stringify(d)); localStorage.clear(); });
+  await h.pg.reload(); await h.pg.waitForTimeout(1500);
+  const t = await h.pg.textContent('#main');
+  if (!/Diario della sala/.test(t) || !/Rossi/.test(t)) throw new Error('diario: ' + t.slice(-300));
+  if (!/Il database va aggiornato/.test(t) || !/prenotazioni/.test(await h.pg.textContent('.dbsal'))) throw new Error('salute: avviso mancante');
+  await shot(h.pg, '18-home-diario', true);
+  if (h.errs.length) throw new Error(h.errs[0]);
+  await h.ctx.close(); ok('Avviso «conto» con tocco alle comande, diario nella home, database da aggiornare segnalato');
+});
+
+await step('Giornata: chiusura, condivisione e CSV; collegamento con la cucina', async () => {
+  const { pg, errs, ctx } = await page('/servizio/#giornata', { seed: 1 });
+  await pg.click('.sp-t:has-text("D5")').catch(() => {});
+  await pg.waitForTimeout(300);
+  await pg.goto('http://app.test/servizio/'); await pg.waitForTimeout(1200);
+  await pg.click('.sp-t:has-text("D5")'); await pg.waitForTimeout(400); await pg.click('#chiudi'); await pg.waitForTimeout(300); await pg.click('#cOk'); await pg.waitForTimeout(800);
+  await pg.click('.tabbar [data-t="giornata"]'); await pg.waitForTimeout(900);
+  const t = await pg.textContent('#main');
+  if (!/€ 312/.test(t) || !/6 coperti/.test(t) || !/ancora aperti/.test(t)) throw new Error('giornata: ' + t.slice(0, 300));
+  await shot(pg, '19-giornata', true);
+  const dl = pg.waitForEvent('download'); await pg.click('#gCsv'); const f = await dl;
+  if (!/venduto-\d{4}-\d{2}-\d{2}\.csv/.test(f.suggestedFilename())) throw new Error('csv');
+  if (errs.length) throw new Error(errs[0]);
+  await ctx.close();
+  const h = await page('/#sala');
+  await h.pg.fill('#kitNome', 'Chef’s Organizer'); await h.pg.click('#kitNew'); await h.pg.waitForTimeout(600);
+  const m = await h.pg.textContent('#kitMsg'); if (!/\/api\/riepilogo\?k=sp_/.test(m)) throw new Error('indirizzo: ' + m);
+  if (!/Chef’s Organizer/.test(await h.pg.textContent('#kitList'))) throw new Error('elenco collegamenti');
+  await h.pg.click('[data-rev]'); await h.pg.waitForTimeout(500);
+  if (/Chef’s Organizer/.test(await h.pg.textContent('#kitList'))) throw new Error('revoca');
+  if (h.errs.length) throw new Error(h.errs[0]);
+  await h.ctx.close(); ok('Chiusura della giornata con CSV, indirizzo per la cucina creato e revocato');
 });
 
 await browser.close();

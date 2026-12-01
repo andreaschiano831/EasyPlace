@@ -128,7 +128,7 @@ begin
   insert into public.br_briefing(owner_id, giorno, servizio, fuori_carta, note_sala, note_cucina, obiettivo, esauriti, letto_da, updated_by, updated_at)
   values (p_owner, p_giorno, p_servizio, p_dati->>'fuori_carta', p_dati->>'note_sala', p_dati->>'note_cucina', p_dati->>'obiettivo', dopo, array[auth.uid()], auth.uid(), now())
   on conflict (owner_id, giorno, servizio) do update set fuori_carta = excluded.fuori_carta, note_sala = excluded.note_sala, note_cucina = excluded.note_cucina, obiettivo = excluded.obiettivo,
-    esauriti = excluded.esauriti, letto_da = array[auth.uid()], updated_by = auth.uid(), updated_at = now()
+    esauriti = excluded.esauriti, letto_da = array[auth.uid()], updated_by = auth.uid(), updated_at = now(), demo = false
   returning * into b;
   update public.sv_carta set attivo = false where owner_id = p_owner and id = any(dopo);
   update public.sv_carta set attivo = true where owner_id = p_owner and id = any(coalesce(prima, '{}')) and not (id = any(dopo)) and vino_id is null;
@@ -203,5 +203,6 @@ do $$ declare t text; begin
   end if;
 end $$;
 
+insert into public.sala_schema(file, versione) values ('briefing', 1) on conflict (file) do update set versione = excluded.versione, at = now();
 notify pgrst, 'reload schema';
 -- ═══ Fine: se vedi questa riga hai copiato tutto ═══
