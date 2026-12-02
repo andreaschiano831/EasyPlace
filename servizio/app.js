@@ -774,7 +774,7 @@
       '<div id="cDiv"></div>' +
       '<div class="grid2">' + fld('Incassato', '<input id="cT" inputmode="decimal" value="' + String(Math.round(dovuto * 100) / 100).replace('.', ',') + '">') + fld('Mancia', '<input id="cM" inputmode="decimal" placeholder="€ 0">', 'non entra nell’incasso') + '</div>' +
       '<p class="hint">Il tavolo passa a «da riapparecchiare» finché qualcuno non lo segna pronto.</p>' +
-      '<div class="row sp-acts"><button class="btn" id="cPre">' + IC.print + 'Pre-conto</button><button class="btn pri sp-big" id="cOk">' + IC.check + 'Pagato, libera il tavolo</button></div>',
+      '<div class="row sp-acts"><button class="btn" id="cPre">' + IC.print + 'Pre-conto</button><button class="btn pri sp-big" id="cOk">' + IC.check + 'Pagato, libera</button></div>',
     function (sh) {
       var cT = q(sh, '#cT'), toccato = false;
       cT.oninput = function () { toccato = true; };
