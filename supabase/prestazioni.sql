@@ -26,7 +26,10 @@ begin
   for r in select * from (values
       ('sv_tavoli', 'zona_id', 'sv_zone'), ('sv_sedute', 'tavolo_id', 'sv_tavoli'), ('sv_righe', 'carta_id', 'sv_carta'),
       ('pr_prenotazioni', 'tavolo_id', 'sv_tavoli'), ('pr_prenotazioni', 'ospite_id', 'pr_ospiti'), ('pr_prenotazioni', 'seduta_id', 'sv_sedute'),
-      ('ca_movimenti', 'vino_id', 'ca_vini'), ('sv_carta', 'vino_id', 'ca_vini'), ('br_check_fatti', 'voce_id', 'br_check_voci')
+      ('ca_movimenti', 'vino_id', 'ca_vini'), ('sv_carta', 'vino_id', 'ca_vini'), ('br_check_fatti', 'voce_id', 'br_check_voci'),
+      ('ba_movimenti', 'bottiglia_id', 'ba_bottiglie'), ('ba_bic_mov', 'bicchiere_id', 'ba_bicchieri'), ('sv_carta', 'bar_drink_id', 'ba_drink'), ('sv_carta', 'bar_bott_id', 'ba_bottiglie'),
+      ('os_soggiorni', 'camera_id', 'os_camere'), ('os_soggiorni', 'pacchetto_id', 'os_pacchetti'), ('os_soggiorni', 'ospite_id', 'pr_ospiti'), ('os_uso', 'soggiorno_id', 'os_soggiorni'),
+      ('os_addebiti', 'soggiorno_id', 'os_soggiorni'), ('os_ordini', 'soggiorno_id', 'os_soggiorni'), ('pr_prenotazioni', 'soggiorno_id', 'os_soggiorni'), ('sv_sedute', 'soggiorno_id', 'os_soggiorni')
     ) v(t, c, rt)
   loop
     if to_regclass('public.' || r.t) is null or to_regclass('public.' || r.rt) is null then continue; end if;

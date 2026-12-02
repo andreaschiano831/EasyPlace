@@ -7,14 +7,14 @@
    ═══════════════════════════════════════════════════════════════════ */
 (function () {
   if (window.SPAvvisi) return;
-  var DOVE = { servizio: '/servizio/', prenotazioni: '/prenotazioni/', cantina: '/cantina/', briefing: '/briefing/' };
-  var TAB = { conto: '#comande', nuova: '#agenda', attesa: '#attesa', cancellata: '#agenda', finito: '#cantina', scorta: '#cantina', briefing: '#briefing' };
+  var DOVE = { servizio: '/servizio/', prenotazioni: '/prenotazioni/', cantina: '/cantina/', briefing: '/briefing/', bar: '/bar/', ospitalita: '/ospitalita/' };
+  var TAB = { conto: '#comande', nuova: '#agenda', attesa: '#attesa', cancellata: '#agenda', finito: '#cantina', scorta: '#cantina', briefing: '#briefing', room: '#room', checkin: '#oggi', partenza: '#camere' };
   var CSS = '.sp-av{position:fixed;z-index:150;left:50%;top:calc(10px + env(safe-area-inset-top,0px));transform:translate(-50%,-140%);width:min(460px,calc(100vw - 20px));display:flex;align-items:center;gap:12px;padding:12px 14px;border-radius:18px;' +
     'background:rgba(var(--dock,21,25,20),.96);color:var(--on-dark,#fff);box-shadow:0 18px 40px -16px rgba(0,0,0,.55);-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);transition:transform .38s cubic-bezier(.2,.8,.2,1);cursor:pointer;font-family:var(--sans,system-ui)}' +
     '.sp-av.on{transform:translate(-50%,0)}.sp-av i{flex:none;width:38px;height:38px;border-radius:12px;display:grid;place-items:center;background:rgba(255,255,255,.1);font-style:normal;font-size:18px}' +
     '.sp-av.urgente i,.sp-av.avviso i{background:var(--caramel,#C78B3B)}.sp-av span{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}.sp-av b{font-size:.95rem;font-weight:600}.sp-av small{font-size:.78rem;opacity:.72;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}' +
     '.sp-av em{font-style:normal;font-size:.74rem;font-weight:700;color:var(--lime2,#A3CC45);white-space:nowrap}@media(prefers-reduced-motion:reduce){.sp-av{transition:none}}';
-  var ICO = { conto: '€', nuova: '✦', attesa: '⌛', cancellata: '✕', finito: '◍', scorta: '◍', briefing: '✎', arrivo: '➜', aperto: '◎', chiuso: '✓', marcia: '🔥' };
+  var ICO = { conto: '€', nuova: '✦', attesa: '⌛', cancellata: '✕', finito: '◍', scorta: '◍', briefing: '✎', arrivo: '➜', aperto: '◎', chiuso: '✓', marcia: '🔥', room: '🛎', checkin: '🔑', partenza: '🧳' };
   var coda = [], vis = null, att = {};
   function mostra(e) {
     if (!document.getElementById('spAvCss')) { var st = document.createElement('style'); st.id = 'spAvCss'; st.textContent = CSS; document.head.appendChild(st); }

@@ -11,6 +11,9 @@
 // POST /api/assist { mode:'vini', images:[…] | text, nomi:{ vini } }
 //      -> { documento: { fornitore, numero, data, righe:[{ nome, produttore, annata, formato, qta, prezzo }] }, ocr }
 //      (fattura o DDT del fornitore di vini: le bottiglie arrivate e il costo)
+// POST /api/assist { mode:'arrivi', images:[…] | text, giorno, nomi:{ camere, pacchetti, ospiti } }
+//      -> { arrivi: [{ nome, arrivo, partenza, notti, adulti, bambini, camera, pacchetto, ora, telefono, lingua, allergie, occasione, vip, note }], ocr }
+//      (lista degli arrivi del gestionale dell'albergo, email di agenzie e portali, fogli a mano)
 //
 // La foto si legge in due passaggi per non inventare dati:
 //   1) il modello visivo trascrive ogni foto così com'è (anche a mano, colonne e caselle comprese)
@@ -136,6 +139,18 @@ const VINI = 'Ricevi la trascrizione di una fattura o di un DDT di un fornitore 
   '"prezzo" = costo di UNA bottiglia IVA esclusa, già scontato se c’è lo sconto di riga (numero col punto); se c’è solo l’importo di riga dividilo per le bottiglie. "annata" numero a 4 cifre o null. "formato" (0,375 l, 0,75 l, 1,5 l…) se scritto, altrimenti "0,75 l". ' +
   '"fornitore" = chi emette il documento (non il destinatario). Se un vino corrisponde chiaramente a un VINO IN CANTINA usa esattamente quel nome (senza l’annata); altrimenti scrivi il nome del vino con le maiuscole normali e il produttore a parte. Non inventare righe.';
 
+const OCR_ARR = 'Sei un sistema OCR di precisione per gli arrivi di un albergo: stampe della lista arrivi del gestionale (PMS), conferme di Booking, Expedia e agenzie, email, fogli scritti a mano. ' +
+  'Trascrivi tutto riga per riga nello stesso ordine, con nomi, date, numero di notti, persone (adulti e bambini), numeri di camera, trattamento (BB, HB, FB, pacchetti), orari e note esattamente come sono scritti. ' +
+  'Mantieni le righe delle tabelle sulla stessa riga separando le colonne con " | ". Se una parola è incerta scrivila come la leggi. Rispondi solo con la trascrizione. Se non c’è testo leggibile rispondi: NESSUN TESTO';
+const ARR = 'Ricevi la trascrizione degli arrivi di un albergo (lista del gestionale, conferme di prenotazione, email, appunti) con le CAMERE, i PACCHETTI e gli OSPITI CONOSCIUTI. Restituisci SOLO un oggetto JSON:\n' +
+  '{"arrivi":[{"nome":"","arrivo":"AAAA-MM-GG","partenza":"AAAA-MM-GG","notti":null,"adulti":null,"bambini":null,"camera":"","pacchetto":"","ora":"HH:MM","telefono":"","lingua":"","allergie":[""],"occasione":"","vip":false,"note":""}]}\n' +
+  'REGOLE: una voce per soggiorno (una camera); non inventare. Date in AAAA-MM-GG: «oggi», «domani», «sabato», «dal 12 al 15» calcolale dalla DATA DI OGGI (sempre nel futuro più vicino); se c’è solo il numero di notti, "partenza" = arrivo + notti. ' +
+  '"adulti" e "bambini" (es. «2+1», «2 ad. 1 chd», «3 pax» → adulti 3). "camera" = il numero della camera se scritto (deve essere una delle CAMERE, altrimenti ""). ' +
+  '"pacchetto" = il trattamento o pacchetto: se corrisponde a uno dei PACCHETTI (BB/B&B = Bed & Breakfast, HB = mezza pensione, FB = pensione completa) usa esattamente quel nome, altrimenti scrivilo com’è. ' +
+  '"ora" = ora di arrivo prevista (ETA) in 24 ore se scritta. "lingua" in italiano dalla lingua o nazionalità se scritta (es. DE → Tedesco, GB/US → Inglese). ' +
+  '"allergie" solo tra: glutine, crostacei, uova, pesce, arachidi, soia, latte, frutta a guscio, sedano, senape, sesamo, solfiti, lupini, molluschi (es. «celiaco» → glutine, «lattosio» → latte, «frutta secca» → frutta a guscio). ' +
+  '"occasione" se scritta (luna di miele, anniversario, compleanno…); "vip" true solo se scritto VIP o simile; "note" = il resto (culla, letti separati, transfer, arrivo tardi…). ' +
+  'Se il nome corrisponde chiaramente a un OSPITE CONOSCIUTO usa esattamente quel nome. Lista vuota se non ci sono arrivi.';
 function lista(x, n) { return (Array.isArray(x) ? x : []).map((v) => String(v || '').slice(0, 70)).filter(Boolean).slice(0, n || 300); }
 
 module.exports = async function handler(req, res) {
@@ -228,6 +243,31 @@ module.exports = async function handler(req, res) {
       const d = parseJson(j.text);
       if (!d || !Array.isArray(d.righe)) return res.status(502).json({ error: 'Non riesco a leggere il documento' });
       return res.status(200).json({ documento: d, ocr: ocr });
+    }
+    if (body.mode === 'arrivi') {
+      let text = typeof body.text === 'string' ? body.text.trim().slice(0, 12000) : '', ocr = '';
+      const images = (Array.isArray(body.images) ? body.images : []).map((x) => String(x || '')).filter(Boolean).slice(0, 6);
+      if (images.some((x) => !/^data:image\/(jpeg|png|webp);base64,/.test(x))) return res.status(400).json({ error: 'Formato immagine non supportato' });
+      if (images.some((x) => x.length > 6e6)) return res.status(413).json({ error: 'Foto troppo grande' });
+      if (!images.length && text.length < 3) return res.status(400).json({ error: 'Manca la foto o il testo degli arrivi' });
+      if (images.length) {
+        const pages = [];
+        for (let i = 0; i < images.length; i++) {
+          const o = await chat(key, 'vision', OCR_ARR, 'Trascrivi gli arrivi.', images[i], false);
+          if (o.error) return res.status(o.status >= 400 ? o.status : 502).json({ error: o.error });
+          if (!/^NESSUN TESTO/i.test(o.text)) pages.push((images.length > 1 ? '--- FOTO ' + (i + 1) + ' ---\n' : '') + o.text);
+        }
+        if (!pages.length) return res.status(422).json({ error: 'Non trovo testo leggibile: rifai la foto più vicina e dritta' });
+        ocr = pages.join('\n'); text = (ocr + (text ? '\n' + text : '')).slice(0, 20000);
+      }
+      const n = body.nomi || {};
+      const ctx = 'DATA DI OGGI: ' + String(body.giorno || new Date().toISOString().slice(0, 10)).slice(0, 10) + ' (' + String(body.giornoNome || '').slice(0, 20) + ')\nCAMERE: ' + lista(n.camere, 300).join(', ') +
+        '\nPACCHETTI: ' + lista(n.pacchetti, 60).join('; ') + '\nOSPITI CONOSCIUTI: ' + lista(n.ospiti, 400).join('; ');
+      const j = await chat(key, 'text', ARR, ctx + '\n\nARRIVI\n' + text, null, true);
+      if (j.error) return res.status(j.status >= 400 ? j.status : 502).json({ error: j.error });
+      const d = parseJson(j.text);
+      if (!d || !Array.isArray(d.arrivi)) return res.status(502).json({ error: 'Non riesco a capire gli arrivi: riprova o inseriscili a mano' });
+      return res.status(200).json({ arrivi: d.arrivi.slice(0, 80), ocr: ocr });
     }
     return res.status(400).json({ error: 'Modo non previsto' });
   } catch (e) {

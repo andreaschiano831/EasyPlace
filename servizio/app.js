@@ -614,7 +614,7 @@
       '<div class="sp-sh-hd st-' + st.k + '"><div><small class="sp-k">' + esc(z ? z.nome : 'Sala') + (t.rango ? ' · ' + esc(t.rango) : '') + ' · aperto alle ' + hhmm(s.aperta_il) + '</small>' +
       '<h3 class="fd sp-h">Tavolo ' + esc(t.num) + (s.nome ? ' <em>' + esc(s.nome) + '</em>' : '') + '</h3></div>' +
       '<span class="sp-stato"><i></i>' + esc(st.l) + (st.at ? ' · ' + dur(st.at) : '') + '</span></div>' +
-      '<div class="sp-facts"><button type="button" id="eCop">' + IC.user + '<b>' + s.coperti + '</b> coperti</button><span>' + IC.euro + '<b>' + eur(tot) + '</b></span>' + (s.coperti > 1 && tot ? '<span>' + eur(Math.round(tot / s.coperti * 100) / 100) + ' a testa</span>' : '') + '</div>' +
+      '<div class="sp-facts"><button type="button" id="eCop">' + IC.user + '<b>' + s.coperti + '</b> coperti</button><span>' + IC.euro + '<b>' + eur(tot) + '</b></span>' + (s.coperti > 1 && tot ? '<span>' + eur(Math.round(tot / s.coperti * 100) / 100) + ' a testa</span>' : '') + (s.camera ? '<span class="sp-cam">🛎 camera <b>' + esc(s.camera) + '</b></span>' : '') + '</div>' +
       (s.allergie && s.allergie.length ? '<div class="sp-alw">' + IC.warn + '<span><b>Allergie:</b> ' + s.allergie.map(esc).join(', ') + '</span></div>' : '') +
       (s.note ? '<p class="sp-note">' + esc(s.note) + '</p>' : '') +
       (uscite(rr).length > 1 ? '<div class="sp-prog" aria-label="Avanzamento delle uscite">' + uscite(rr).map(function (x) { return '<span class="u-' + x.k + '"><i></i>' + portataBreve(x.p) + '</span>'; }).join('') + '</div>' : '') +
@@ -774,6 +774,7 @@
       '<div id="cDiv"></div>' +
       '<div class="grid2">' + fld('Incassato', '<input id="cT" inputmode="decimal" value="' + String(Math.round(dovuto * 100) / 100).replace('.', ',') + '">') + fld('Mancia', '<input id="cM" inputmode="decimal" placeholder="€ 0">', 'non entra nell’incasso') + '</div>' +
       '<p class="hint">Il tavolo passa a «da riapparecchiare» finché qualcuno non lo segna pronto.</p>' +
+      (osOn() ? '<button class="btn wide sp-incam" id="cCam">🛎 Addebita in camera' + (s.camera ? ' ' + esc(s.camera) : '') + '</button>' : '') +
       '<div class="row sp-acts"><button class="btn" id="cPre">' + IC.print + 'Pre-conto</button><button class="btn pri sp-big" id="cOk">' + IC.check + 'Pagato, libera</button></div>',
     function (sh) {
       var cT = q(sh, '#cT'), toccato = false;
@@ -792,6 +793,7 @@
       q(sh, '#cSe').oninput = function () { d.scE = num(this.value) || 0; if (d.scE) { d.sc = 0; qa(sh, '#cSc button').forEach(function (b) { b.classList.toggle('on', b.dataset.v === '0'); }); } paint(); };
       bindSeg(sh, 'cDv', function (v) { d.modo = v; paint(); });
       q(sh, '#cPre').onclick = function () { preconto(s, t, { netto: netto(), modo: d.modo, n: d.n }); };
+      if (q(sh, '#cCam')) q(sh, '#cCam').onclick = function () { camSheet(s, t, dovuto); };
       q(sh, '#cOk').onclick = function () {
         var v = num(cT.value), m = num(q(sh, '#cM').value), sc = Math.max(0, Math.round((dovuto - (v != null ? v : netto())) * 100) / 100); this.disabled = true;
         rpc('sv_paga', { p_seduta: s.id, p_totale: v, p_sconto: sc || null, p_mancia: m || null }).then(function () {
@@ -802,6 +804,52 @@
         }).then(soft).catch(function (e) { fail(e); q(sh, '#cOk').disabled = false; });
       };
       paint();
+    });
+  }
+
+  /* ── il conto in camera (modulo Ospitalità): l'ospite in casa, la cena inclusa nel pacchetto, il resto sul conto della camera ── */
+  function osOn() { var m = lsGet('wl_core_mods:' + S.ws); return !!(m && m.ospitalita === true); }
+  function camSheet(s, t, dovuto) {
+    var g = oggiKey(), pr = new Date().getHours() < 16 ? 'pranzo' : 'cena';
+    var bev = Math.round(righeDi(s).filter(function (r) { return +r.portata === 0; }).reduce(function (a, r) { return a + r.qta * (+r.prezzo || 0); }, 0) * 100) / 100;
+    sheet('<small class="sp-k">Tavolo ' + esc(t.num) + ' · ' + eur(dovuto) + '</small><h3 class="fd sp-h">Addebita in camera</h3><div class="sp-rc-wait"><span class="spin"></span><p>Cerco gli ospiti in casa…</p></div>', function (sh) {
+      rpc('os_in_casa', { p_owner: S.ws, p_giorno: g }).then(function (l) {
+        l = l || [];
+        var d = { id: s.soggiorno_id || (l.length === 1 ? l[0].id : null), voce: undefined, add: null };
+        function incl(x) {
+          return (x.voci || []).filter(function (v) {
+            if (v.tipo !== pr && v.tipo !== 'credito') return false;
+            if (v.quando === 'una_volta') return (x.usati || []).indexOf(v.k) < 0;
+            if (v.quando === 'ogni_giorno') return g >= x.arrivo && g < x.partenza && (x.usati_oggi || []).indexOf(v.k) < 0;
+            return false;
+          });
+        }
+        function paint() {
+          var x = l.filter(function (y) { return y.id === d.id; })[0], inc = x ? incl(x) : [];
+          if (d.voce === undefined) d.voce = inc.length ? inc[0].k : null;
+          if (d.voce && !inc.some(function (v) { return v.k === d.voce; })) d.voce = null;
+          var add = d.voce ? (d.add != null ? d.add : bev) : dovuto;
+          q(sh, '.sh-body').innerHTML = '<small class="sp-k">Tavolo ' + esc(t.num) + ' · ' + eur(dovuto) + '</small><h3 class="fd sp-h">Addebita in camera</h3>' +
+            (l.length ? '<div class="panel sp-carta sp-cams">' + l.map(function (y) { return '<button type="button" class="sp-ci2' + (y.id === d.id ? ' on' : '') + '" data-so="' + y.id + '"><b class="sp-cn">' + esc(y.camera || '—') + '</b><span class="sp-n"><b>' + esc(y.nome) + '</b><small>' + esc([y.pacchetto, (y.allergie || []).length ? 'allergie: ' + y.allergie.join(', ') : ''].filter(Boolean).join(' · ')) + '</small></span>' + (y.id === d.id ? IC.check : '') + '</button>'; }).join('') + '</div>'
+              : '<p class="hint">Nessun ospite risulta in casa: fai il check-in nel modulo Ospitalità.</p>') +
+            (x && inc.length ? '<label class="fld"><span>Incluso nel pacchetto</span></label><div class="pills sp-incl"><button type="button" class="pill' + (!d.voce ? ' on' : '') + '" data-v="">No, tutto in camera</button>' + inc.map(function (v) { return '<button type="button" class="pill' + (d.voce === v.k ? ' on' : '') + '" data-v="' + esc(v.k) + '">' + esc(v.nome) + (v.valore ? ' (fino a ' + eur(v.valore) + ')' : '') + '</button>'; }).join('') + '</div>' +
+              (d.voce ? fld('Da addebitare comunque', '<input id="kAdd" inputmode="decimal" value="' + String(add).replace('.', ',') + '">', 'di solito le bevande: ' + eur(bev)) : '') : '') +
+            (x ? '<div class="sp-bill"><span>Sul conto della camera ' + esc(x.camera || '') + '</span><b>' + eur(add) + '</b></div>' + (d.voce ? '<p class="hint">Incluso nel pacchetto: ' + eur(Math.max(0, dovuto - add)) + '. Il tavolo si chiude come pagato.</p>' : '<p class="hint">Il tavolo si chiude come pagato e il conto va in camera.</p>') +
+              '<button class="btn pri wide" id="kOk">🛎 Addebita alla camera ' + esc(x.camera || '') + '</button>' : '');
+          qa(sh, '[data-so]').forEach(function (b) { b.onclick = function () { d.id = b.dataset.so; d.voce = undefined; d.add = null; paint(); }; });
+          qa(sh, '.sp-incl [data-v]').forEach(function (b) { b.onclick = function () { d.voce = b.dataset.v || null; d.add = null; paint(); }; });
+          if (q(sh, '#kAdd')) q(sh, '#kAdd').oninput = function () { var n = num(this.value); d.add = n == null ? 0 : Math.max(0, n); var bb = q(sh, '.sp-bill b'); if (bb) bb.textContent = eur(d.add); };
+          if (q(sh, '#kOk')) q(sh, '#kOk').onclick = function () {
+            this.disabled = true;
+            rpc('os_tavolo_in_camera', { p_seduta: s.id, p_soggiorno: d.id, p_voce: d.voce || null, p_addebito: d.voce ? (d.add != null ? d.add : bev) : null, p_giorno: g }).then(function (r) {
+              vib(16); S.chiusura = null; S.sedute = S.sedute.filter(function (y) { return y.id !== s.id; }); t.da_riapparecchiare = true;
+              closeSheet(); view(); toast('Tavolo ' + t.num + ' in camera ' + (r.camera || '') + ' · ' + eur(r.addebitato) + (+r.incluso ? ' (incluso ' + eur(r.incluso) + ')' : ''));
+              return load();
+            }).then(soft).catch(function (e) { fail(e); var b = q(sh, '#kOk'); if (b) b.disabled = false; });
+          };
+        }
+        paint();
+      }).catch(function (e) { q(sh, '.sh-body').innerHTML = '<h3 class="fd sp-h">Addebita in camera</h3><div class="notice bad">' + esc(errText(e)) + '</div>'; });
     });
   }
 

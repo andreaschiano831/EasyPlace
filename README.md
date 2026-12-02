@@ -10,6 +10,8 @@ Rifatto da zero con l'impostazione di Chef's Organizer: un **core** comune e dei
   | Prenotazioni e ospiti | `/prenotazioni/` | pronto: settimana a colpo d'occhio con i coperti di 15 giorni, «Adesso» con chi arriva e chi è in ritardo (chiama, WhatsApp, no show), conferme da fare con un tocco, piano degli arrivi ogni 30′ contro la capienza della cucina, nuova prenotazione con il carico delle ore e il tavolo consigliato, durata, ricerca per nome o telefono su tutte le date, import da lista o da foto (AI) con doppioni segnalati, walk-in con stima dell'attesa dai tavoli che si liberano, compleanni del mese, ospiti con etichette e storia (piatti e vini abituali, spesa, visite); «Arrivati» apre il tavolo nel Servizio |
   | Cantina e carta dei vini | `/cantina/` | pronto: bottiglie aperte al calice con i calici rimasti e da quanto sono aperte, ordine al fornitore già pronto (sotto obiettivo, raggruppato per fornitore, da mandare su WhatsApp), filtri (sotto scorta, aperte, da bere presto, fermi da 90 giorni, margine), ordinamento, inventario a conta rapida, carico da foto della bolla (AI) con abbinamento alle etichette, scheda del vino con margine, ricarico, venduto a 30 e 90 giorni, servizio (temperatura, bicchiere, decantazione) e racconto per la sala; carta dei vini da stampare o condividere; la comanda scarica la cantina da sola |
   | Briefing e mise en place | `/briefing/` | pronto: arrivi della serata per ora, squadra con i ranghi assegnati ai settori, copia di ieri, fuori carta con allergeni e prezzo che entrano nella carta del Servizio, vini da spingere dalla Cantina, esauriti, note sala e cucina, obiettivo, chi l'ha letto e chi manca (con sollecito); checklist con orario limite e ruolo, voci in ritardo, nota sulla voce, «solo le mie», storia dei 7 giorni; dotazione con valore, rotture registrate con motivo e costo, conta che resta nella storia |
+  | Bar e drink list | `/bar/` | pronto (da accendere in Moduli): bottiglie piene e livello di quella aperta a decimi (la conta è un tocco), dosi versate, sotto scorta, «finisce tra…» e ordine al fornitore su WhatsApp, conta del bar per posizione; ricette in cl con metodo, bicchiere, ghiaccio, guarnizione e racconto, costo calcolato dalle bottiglie e costo % sul prezzo (con il prezzo per stare al 22%), venduti a 30 giorni; drink e lisci «in carta» entrano nella carta del Servizio e del room dining, ogni comanda scarica le dosi (e i pezzi: toniche, birre) e quando una bottiglia finisce i drink che la usano non si ordinano più; carta del bar da stampare o condividere; bicchieri e attrezzi con rotture e costo del mese |
+  | Ospitalità e camere | `/ospitalita/` | pronto (da accendere in Moduli): oggi e domani con arrivi (camera pronta o da rifare, amenity da preparare, check-in), partenze con il conto della camera, ospiti in casa con i servizi inclusi del giorno (colazione segnata, cena da prenotare o già prenotata); camere per piano con occupazione e pulizie con un tocco, camere aggiunte a blocchi; soggiorni con date, persone, camera (solo libere), pacchetto, servizi in più, allergie e preferenze; pacchetti salvati da modelli (B&B, mezza pensione, pensione completa, romantico, benessere) che si aggiornano una volta per tutti i soggiorni; room dining dalla carta del Servizio con allergeni segnalati, orario, stato della consegna, incluso nel pacchetto o in camera, scarico di cantina e bar; arrivi da foto o testo (lista del gestionale, Booking, email) con l'AI. La **scheda ospite è una sola** con le Prenotazioni: allergie, preferenze e VIP valgono per albergo, ristorante e bar, nei due sensi. Nel Servizio il conto del tavolo va **in camera** (la cena inclusa si vede ma non si paga, le bevande vanno sul conto) |
 
 ## Back end (database e API)
 Le regole stanno nel database, non nell'app: valgono per ogni telefono, anche senza rete o con un'app vecchia.
@@ -26,7 +28,9 @@ La versione precedente (React, dati solo sul telefono) resta nella cronologia di
 | Ruolo | Cosa fa |
 |---|---|
 | Titolare, Admin, Maître | tutto: moduli, brigata, disegno della sala, carta, nome e logo |
-| Sommelier | modifica la carta (vini compresi) |
+| Sommelier | modifica la carta (vini compresi) e il bar |
+| Barman | cura il bar: bottiglie, carichi e conte, ricette e prezzi dei drink, bicchieri |
+| Accoglienza | soggiorni, arrivi e partenze, camere e pacchetti (anche chef de rang, maître e admin) |
 | Chef de rang | guida il suo rango, toglie le righe già in marcia |
 | Demi chef de rang, Commis di sala, Barman, Accoglienza, Staff | aprono i tavoli, prendono le comande, mandano in marcia, chiudono i conti |
 
@@ -36,7 +40,7 @@ I permessi li applica il database (regole RLS), non solo l'app.
 
 ### 1. Supabase (progetto nuovo)
 1. Crea un nuovo progetto su supabase.com (meglio in regione UE).
-2. **SQL Editor → New query**: incolla e lancia **`supabase/tutto.sql`** (contiene core, Servizio, Prenotazioni, Cantina, Briefing, eventi, giornata, recap e prestazioni nell'ordine giusto; si può rilanciare; si rigenera con `node scripts/sql.mjs`).
+2. **SQL Editor → New query**: incolla e lancia **`supabase/tutto.sql`** (contiene core, Servizio, Prenotazioni, Cantina, Briefing, Bar, Ospitalità, eventi, giornata, recap e prestazioni nell'ordine giusto; si può rilanciare; si rigenera con `node scripts/sql.mjs`).
 3. **Project Settings → Data API**: copia il *Project URL*. **Project Settings → API Keys → scheda «Legacy API Keys»**: copia la chiave *anon public* (comincia con `eyJ…`). Va bene anche la *Publishable key* (`sb_publishable_…`) della scheda accanto. In alternativa, il tasto **Connect** in alto nella pagina del progetto mostra URL e chiave insieme.
 
 ### 2. Login con Google
@@ -46,7 +50,7 @@ I permessi li applica il database (regole RLS), non solo l'app.
 
 ### 3. Vercel
 1. Importa il repository: nessun build (Framework Preset: *Other*, niente comando di build), sito statico + API in `api/`.
-2. Variabili: `SUPABASE_URL`, `SUPABASE_ANON_KEY` e, per il foglio di recap, `GROQ_API_KEY` (la stessa di Chef's Organizer va bene: serve al foglio di recap, all'import delle prenotazioni da foto e al carico dei vini dalla bolla). Redeploy.
+2. Variabili: `SUPABASE_URL`, `SUPABASE_ANON_KEY` e, per il foglio di recap, `GROQ_API_KEY` (la stessa di Chef's Organizer va bene: serve al foglio di recap, all'import delle prenotazioni e degli arrivi da foto e al carico dei vini dalla bolla). Redeploy.
 
 ### 4. Prova
 Accedi, vai su **Locale → Carica la sala demo** (tavoli, carta, prenotazioni, cantina e briefing di prova), poi apri i moduli.

@@ -376,12 +376,12 @@ returns jsonb language sql stable security definer set search_path = public as $
   else 0 end);
 $$;
 
--- i dati demo dei moduli che ci sono (Prenotazioni, Cantina, Briefing): ognuno ha la sua funzione <prefisso>_demo
+-- i dati demo dei moduli che ci sono (Prenotazioni, Cantina, Briefing, Bar, Ospitalità): ognuno ha la sua funzione <prefisso>_demo
 create or replace function public.sala_demo_moduli(p_owner uuid, p_togli boolean)
 returns void language plpgsql security definer set search_path = public as $$
 declare f text;
 begin
-  foreach f in array array['pr_demo','ca_demo','br_demo'] loop
+  foreach f in array array['pr_demo','ca_demo','br_demo','ba_demo','os_demo'] loop
     if to_regprocedure('public.' || f || '(uuid,boolean)') is not null then
       execute format('select public.%I($1, $2)', f) using p_owner, p_togli;
     end if;

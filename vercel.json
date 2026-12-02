@@ -48,7 +48,23 @@
       "destination": "/briefing/index.html"
     },
     {
-      "source": "/((?!api/|servizio/|prenotazioni/|cantina/|briefing/|core/|icons/|supabase/)(?!.*\\.[a-z0-9]+$).*)",
+      "source": "/bar",
+      "destination": "/bar/index.html"
+    },
+    {
+      "source": "/bar/((?!.*\\.[a-z0-9]+$).*)",
+      "destination": "/bar/index.html"
+    },
+    {
+      "source": "/ospitalita",
+      "destination": "/ospitalita/index.html"
+    },
+    {
+      "source": "/ospitalita/((?!.*\\.[a-z0-9]+$).*)",
+      "destination": "/ospitalita/index.html"
+    },
+    {
+      "source": "/((?!api/|servizio/|prenotazioni/|cantina/|briefing/|bar/|ospitalita/|core/|icons/|supabase/)(?!.*\\.[a-z0-9]+$).*)",
       "destination": "/index.html"
     }
   ],

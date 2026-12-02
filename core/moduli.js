@@ -17,7 +17,7 @@
 (function () {
   var I = function (d) { return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + d + '</svg>'; };
   // versioni degli SQL che servono a questa versione dell'app (ogni file le scrive in sala_schema)
-  window.SALA_SCHEMA = { core: 2, servizio: 2, prenotazioni: 2, cantina: 2, briefing: 2, eventi: 1, giornata: 3, recap: 1, prestazioni: 1 };
+  window.SALA_SCHEMA = { core: 2, servizio: 2, prenotazioni: 2, cantina: 2, briefing: 2, bar: 1, ospitalita: 1, eventi: 1, giornata: 3, recap: 1, prestazioni: 1 };
   window.MODULI = [
     {
       id: 'servizio', nome: 'Servizio e tavoli', breve: 'Servizio', path: '/servizio/', stato: 'pronto', predef: true,
@@ -38,6 +38,16 @@
       id: 'briefing', nome: 'Briefing e mise en place', breve: 'Briefing', path: '/briefing/', stato: 'pronto', predef: true,
       desc: 'Briefing della serata con la cucina, checklist di apertura e chiusura, giacenze di posate, tovagliato e cristalli.',
       icona: I('<path d="M9 4h6v3H9z"/><path d="M7 5.5H5.5v15h13v-15H17"/><path d="M8.5 12l2 2 4-4"/><path d="M8.5 17h7"/>')
+    },
+    {
+      id: 'bar', nome: 'Bar e drink list', breve: 'Bar', path: '/bar/', stato: 'pronto', predef: false,
+      desc: 'Bottiglie con il livello di quella aperta, ricette con costo e prezzo, bicchieri e rotture; i drink scaricano il bar da soli.',
+      icona: I('<path d="M5 4h14l-7 8z"/><path d="M12 12v7.5M8.5 20.5h7"/><path d="M15.5 4l2.5-2"/>')
+    },
+    {
+      id: 'ospitalita', nome: 'Ospitalità e camere', breve: 'Ospitalità', path: '/ospitalita/', stato: 'pronto', predef: false,
+      desc: 'Arrivi, partenze e ospiti in casa, camere e pulizie, pacchetti con i servizi inclusi, room dining e conto della camera.',
+      icona: I('<path d="M3 19.5V8l9-4.5L21 8v11.5"/><path d="M3 19.5h18"/><path d="M7 19.5v-5h4v5"/><path d="M14 12.5h3.5v3H14z"/>')
     }
   ];
 })();

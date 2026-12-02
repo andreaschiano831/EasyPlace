@@ -5,8 +5,8 @@
      l'app mostra «Versione nuova pronta · Aggiorna»
    · librerie esterne con versione fissa (supabase-js, pdf.js, font): dalla copia salvata
    · dati (Supabase, /api): mai salvati qui, ci pensano i moduli */
-var V = 'sp-v2';
-var SHELL = ['/', '/core/lib/supabase-js-2.45.4/supabase.js', '/servizio/', '/core/temi.css', '/core/look.css', '/core/fonts/fonts.css', '/core/rete.js', '/core/core.css', '/core/core.js', '/core/temi.js', '/core/outbox.js', '/core/switcher.js', '/core/moduli.js', '/core/navigazione.js', '/servizio/app.js', '/core/modulo.css', '/core/sala.css', '/core/stile.css', '/core/avvisi.js', '/core/kit.js', '/prenotazioni/', '/prenotazioni/app.js', '/cantina/', '/cantina/app.js', '/briefing/', '/briefing/app.js', '/manifest.webmanifest'];
+var V = 'sp-v3';
+var SHELL = ['/', '/core/lib/supabase-js-2.45.4/supabase.js', '/servizio/', '/core/temi.css', '/core/look.css', '/core/fonts/fonts.css', '/core/rete.js', '/core/core.css', '/core/core.js', '/core/temi.js', '/core/outbox.js', '/core/switcher.js', '/core/moduli.js', '/core/navigazione.js', '/servizio/app.js', '/core/modulo.css', '/core/sala.css', '/core/stile.css', '/core/avvisi.js', '/core/kit.js', '/prenotazioni/', '/prenotazioni/app.js', '/cantina/', '/cantina/app.js', '/briefing/', '/briefing/app.js', '/bar/', '/bar/app.js', '/ospitalita/', '/ospitalita/app.js', '/manifest.webmanifest'];
 
 self.addEventListener('install', function (e) {
   e.waitUntil(caches.open(V).then(function (c) { return Promise.all(SHELL.map(function (u) { return c.add(new Request(u, { cache: 'reload' })).catch(function () {}); })); }).then(function () { return self.skipWaiting(); }));

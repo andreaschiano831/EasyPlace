@@ -69,7 +69,7 @@ await step('Nome del locale e sala demo dal database', async () => {
   await A.pg.click('#demoOn'); await A.pg.waitForTimeout(1500);
   const msg = await A.pg.textContent('#demoMsg'); if (!/16 tavoli/.test(msg)) throw new Error('demo: ' + msg);
   const n = (await db("select (select count(*) from sv_tavoli) t, (select count(*) from pr_prenotazioni) p, (select count(*) from ca_vini) v, (select count(*) from br_check_voci) c"))[0];
-  if (+n.t !== 16 || +n.p !== 7 || +n.v !== 9 || +n.c < 10) throw new Error('dati demo: ' + JSON.stringify(n));
+  if (+n.t !== 16 || +n.p !== 8 || +n.v !== 9 || +n.c < 10) throw new Error('dati demo: ' + JSON.stringify(n));
 });
 await step('Brigata: invito il commis', async () => {
   await A.pg.click('.tab[data-r="brigata"]'); await A.pg.waitForTimeout(500);
@@ -300,6 +300,64 @@ await step('Collegamento con la cucina: indirizzo creato nell’app, /api/riepil
   if ((await db("select usi from sala_chiavi"))[0].usi !== 2) throw new Error('usi non contati');
   await A.pg.click('[data-rev]'); await A.pg.waitForTimeout(1000);
   const rv = await chiama({ k: m[1] }); if (rv.c !== 401) throw new Error('revocata ma ancora valida');
+});
+console.log('Bar e Ospitalità');
+await step('Moduli: accendo Bar e Ospitalità', async () => {
+  await A.pg.vai('/#moduli');
+  for (const m of ['bar', 'ospitalita']) { await A.pg.$eval('[data-m="' + m + '"]', (x) => { x.checked = true; x.dispatchEvent(new Event('change', { bubbles: true })); }); await A.pg.waitForTimeout(900); }
+  const r = await db("select module_id from sala_moduli where enabled and module_id in ('bar','ospitalita') order by 1");
+  if (r.length !== 2) throw new Error('moduli: ' + JSON.stringify(r));
+});
+await step('Bar: livello a decimi, drink nuovo nella carta, la comanda scarica dosi e pezzi', async () => {
+  await A.pg.vai('/bar/');
+  await A.pg.click('.ba-v:has-text("Gin Mare") .ca-ci'); await A.pg.waitForTimeout(500);
+  await A.pg.click('#sheet [data-lv="3"]'); await A.pg.waitForTimeout(1300);
+  const gm = (await db("select piene, aperta from ba_bottiglie where nome='Gin Mare'"))[0];
+  if (+gm.aperta !== 0.3 || gm.piene !== 3) throw new Error('livello: ' + JSON.stringify(gm));
+  await A.pg.click('.tabbar [data-t="drink"]'); await A.pg.waitForTimeout(500);
+  await A.pg.click('#dAdd'); await A.pg.waitForTimeout(400); await A.pg.fill('#dN', 'Mare Tonic'); await A.pg.fill('#dP', '15');
+  await A.pg.selectOption('#dIng [data-ib="0"]', { label: 'Gin Mare' }); await A.pg.click('#dIAdd'); await A.pg.selectOption('#dIng [data-ib="1"]', { label: 'Tonica Fever-Tree' });
+  await A.pg.click('#dOk'); await A.pg.waitForTimeout(1500);
+  const d = (await db("select d.ingredienti, c.prezzo, c.portata from ba_drink d join sv_carta c on c.bar_drink_id=d.id where d.nome='Mare Tonic'"))[0];
+  if (!d || d.ingredienti.length !== 2 || +d.prezzo !== 15 || d.portata !== 0) throw new Error('drink nella carta: ' + JSON.stringify(d));
+  const t0 = (await db("select piene from ba_bottiglie where nome='Tonica Fever-Tree'"))[0].piene;
+  await A.pg.vai('/servizio/');
+  await A.pg.click('.sp-t:has-text("D6")'); await A.pg.waitForTimeout(500); await A.pg.fill('#oN', 'Ospite camera'); await A.pg.click('#oOk'); await A.pg.waitForTimeout(1300);
+  await A.pg.click('.sp-it:has-text("Mare Tonic")'); await A.pg.click('.sp-it:has-text("Mare Tonic")'); await A.pg.click('#bSend'); await A.pg.waitForTimeout(1500);
+  const b = (await db("select (select piene+aperta from ba_bottiglie where nome='Gin Mare') g, (select piene from ba_bottiglie where nome='Tonica Fever-Tree') t"))[0];
+  if (Math.abs(+b.g - (3.3 - 10 / 70)) > 0.002 || b.t !== t0 - 2) throw new Error('scarico: ' + JSON.stringify(b));
+});
+await step('Servizio: il conto del tavolo in camera 106, pensione completa: pagano solo le bevande', async () => {
+  await A.pg.click('#more'); await A.pg.waitForTimeout(400); await A.pg.click('#aCh'); await A.pg.waitForTimeout(500);
+  await A.pg.click('#cCam'); await A.pg.waitForTimeout(1200);
+  await A.pg.click('#sheet [data-so]:has-text("Marco Rossi")'); await A.pg.waitForTimeout(300);
+  if (!(await A.pg.$('.sp-incl .pill.on'))) throw new Error('pasto incluso non proposto');
+  await A.pg.click('#kOk'); await A.pg.waitForTimeout(1500);
+  const a = await db("select importo, incluso from os_addebiti a join os_soggiorni s on s.id=a.soggiorno_id where s.nome='Marco Rossi' and a.descrizione like '%tavolo D6%' and not a.demo order by incluso");
+  const se = (await db("select stato, camera from sv_sedute where tavolo_num='D6' order by aperta_il desc limit 1"))[0];
+  if (a.length !== 1 || +a[0].importo !== 30 || a[0].incluso || se.stato !== 'chiuso' || se.camera !== '106') throw new Error('in camera: ' + JSON.stringify([a, se]));
+  await shot(A.pg, 'r10-in-camera');
+});
+await step('Ospitalità: check-in, room dining incluso, soggiorno nuovo con la scheda ospite, partenza', async () => {
+  await A.pg.vai('/ospitalita/');
+  await A.pg.click('.os-arr:has-text("Laura Conti") [data-act="in"]'); await A.pg.waitForTimeout(1300);
+  if ((await db("select stato from os_soggiorni where nome='Laura Conti'"))[0].stato !== 'arrivato') throw new Error('check-in');
+  await A.pg.click('#oAdd'); await A.pg.waitForTimeout(500);
+  const tid = (await db("select id from os_soggiorni where nome='Mr. & Mrs. Taylor'"))[0].id;
+  await A.pg.selectOption('#oS', tid); await A.pg.waitForTimeout(300);
+  if (!(await A.pg.$('.os-incp .pill.on'))) throw new Error('colazione in camera non proposta');
+  await A.pg.click('.os-pi:has-text("Caffè") [data-p]'); await A.pg.click('#oOk'); await A.pg.waitForTimeout(1500);
+  const o = (await db("select incluso, camera, totale from os_ordini where soggiorno_id=$1 and not demo", [tid]))[0];
+  const ai = await db("select 1 from os_addebiti where soggiorno_id=$1 and incluso and descrizione like 'Room dining%' and not demo", [tid]);
+  if (!o || !o.incluso || o.camera !== '301' || !ai.length) throw new Error('room dining: ' + JSON.stringify(o));
+  await A.pg.click('.tabbar [data-t="oggi"]'); await A.pg.waitForTimeout(400);
+  await A.pg.click('#sAdd'); await A.pg.waitForTimeout(500); await A.pg.fill('#sN', 'Paola Neri'); await A.pg.fill('#sT', '+39 345 000 9999'); await A.pg.click('#sheet [data-al="uova"]');
+  await A.pg.click('#sOk'); await A.pg.waitForTimeout(1500);
+  const pn = (await db("select s.stato, o.tag, o.allergie from os_soggiorni s join pr_ospiti o on o.id=s.ospite_id where s.nome='Paola Neri'"))[0];
+  if (!pn || !pn.tag.includes('hotel') || pn.allergie[0] !== 'uova') throw new Error('soggiorno e scheda ospite: ' + JSON.stringify(pn));
+  await A.pg.click('.os-par [data-act="out"]'); await A.pg.waitForTimeout(500); await A.pg.click('#pOk'); await A.pg.waitForTimeout(1500);
+  if ((await db("select stato from os_camere where num='202'"))[0].stato !== 'da_rifare') throw new Error('partenza');
+  await shot(A.pg, 'r11-ospitalita', true);
 });
 if (A.errs.length) ko('errori nella pagina del titolare: ' + A.errs.slice(0, 3).join(' | ')); else ok('Nessun errore nelle pagine del titolare');
 

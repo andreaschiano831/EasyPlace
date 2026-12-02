@@ -303,7 +303,8 @@
       has('prenotazioni') && ['/prenotazioni/#nuova', I('<path d="M12 5v14M5 12h14"/>'), 'Prenotazione'],
       has('prenotazioni') && ['/prenotazioni/#walkin', I('<path d="M13 4a1.6 1.6 0 1 0 0 .1M10 21l2-6 3 3v3M8 12l3-3 3 2 3 1M9 9l-2 5"/>'), 'Walk-in'],
       has('servizio') && ['/servizio/', I('<circle cx="12" cy="12" r="8"/><path d="M12 8v8M8 12h8"/>'), 'Apri tavolo'],
-      has('briefing') && ['/briefing/', I('<path d="M6 3h9l3 3v15H6z"/><path d="M9 11h6M9 15h6"/>'), 'Briefing']
+      has('briefing') && ['/briefing/', I('<path d="M6 3h9l3 3v15H6z"/><path d="M9 11h6M9 15h6"/>'), 'Briefing'],
+      has('ospitalita') && ['/ospitalita/', I('<circle cx="8" cy="15" r="4"/><path d="M11 12l8-8M16 7l2.5 2.5M14 9l2 2"/>'), 'Arrivi']
     ].filter(Boolean);
     el.innerHTML =
       '<section class="dash-hd"><div class="dash-hi"><h1>' + greeting() + (firstName() ? ', ' + esc(firstName()) : '') + ' <span class="wave" aria-hidden="true">👋</span></h1>' +
@@ -593,7 +594,7 @@
     function pulisci() { try { Object.keys(localStorage).forEach(function (k) { if (/^(sv_)[a-z0-9_]*cache/i.test(k)) localStorage.removeItem(k); }); } catch (e) {} }
     on.onclick = function () {
       on.disabled = true; msg.textContent = 'Apparecchio la sala demo…';
-      rpc('sala_demo_carica', { p_owner: S.ws }).then(function (r) { on.disabled = false; pulisci(); stato((r && r.righe) || 1); msg.textContent = 'Fatto: ' + r.tavoli + ' tavoli, ' + r.aperti + ' tavoli in servizio, prenotazioni, cantina e briefing. Apri i moduli.'; }, err);
+      rpc('sala_demo_carica', { p_owner: S.ws }).then(function (r) { on.disabled = false; pulisci(); stato((r && r.righe) || 1); msg.textContent = 'Fatto: ' + r.tavoli + ' tavoli, ' + r.aperti + ' tavoli in servizio, prenotazioni, cantina, briefing, bar e un piccolo albergo. Apri i moduli.'; }, err);
     };
     off.onclick = function () {
       if (!confirm('Togliere tutti i dati demo? I dati veri restano.')) return;

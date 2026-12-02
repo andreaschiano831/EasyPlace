@@ -47,7 +47,7 @@ as $CAPO capo@x.it "update public.brigata set role='maitre' where email='commis@
 r=$(as $COMMIS commis@x.it "select public.sv_posiziona('$CAPO', jsonb_build_array(jsonb_build_object('id',(select id from public.sv_tavoli where num='D1' and owner_id='$CAPO'),'x',33,'y',44)))"); chk "maître: ridisegna la sala" "$r" "1"
 as $CAPO capo@x.it "update public.brigata set role='commis' where email='commis@x.it'" >/dev/null
 # ── prenotazioni: l'arrivo apre il tavolo, la chiusura conta la visita ──
-r=$(as $CAPO capo@x.it "select count(*) from public.pr_prenotazioni where owner_id='$CAPO' and demo"); chk "prenotazioni demo" "$r" "7"
+r=$(as $CAPO capo@x.it "select count(*) from public.pr_prenotazioni where owner_id='$CAPO' and demo and soggiorno_id is null"); chk "prenotazioni demo" "$r" "7"
 P=$(as $CAPO capo@x.it "select id from public.pr_prenotazioni where nome='Laura Conti' and owner_id='$CAPO'")
 r=$(as $COMMIS commis@x.it "select (public.pr_arrivo('$P'))->>'tavolo'"); chk "arrivo: si apre D4" "$r" "D4"
 r=$(as $COMMIS commis@x.it "select stato from public.pr_prenotazioni where id='$P'"); chk "prenotazione arrivata" "$r" "arrivata"
@@ -88,7 +88,7 @@ DQ0=$(as $CAPO capo@x.it "select quantita from public.br_dotazione where id='$DQ
 r=$(as $COMMIS commis@x.it "select (public.br_dot_muovi('$DQ', 3, 'rottura')).quantita"); chk "rottura segnata dal commis" "$r" "$((DQ0 - 3))"
 r=$(as $COMMIS commis@x.it "select (x->>'pezzi')::int from jsonb_array_elements((public.br_oggi('$CAPO', current_date, 'cena'))->'rotture') x where x->>'nome'='Calici acqua'"); chk "rotture del mese nel briefing" "$r" "3"
 r=$(as $COMMIS commis@x.it "select jsonb_array_length((public.br_oggi('$CAPO', current_date, 'cena'))->'storia') > 0 and jsonb_array_length((public.br_oggi('$CAPO', current_date, 'cena'))->'vini') > 0"); chk "storia della checklist e vini da proporre" "$r" "t"
-r=$(as $CAPO capo@x.it "select jsonb_array_length((public.br_oggi('$CAPO', current_date, 'cena'))->'prenotazioni')"); chk "briefing: prenotazioni della cena (4 confermate/arrivate)" "$r" "4"
+r=$(as $CAPO capo@x.it "select jsonb_array_length((public.br_oggi('$CAPO', current_date, 'cena'))->'prenotazioni')"); chk "briefing: prenotazioni della cena (4 confermate/arrivate + la cena dell'ospite in camera)" "$r" "5"
 C1=$(as $CAPO capo@x.it "select id from public.sv_carta where owner_id='$CAPO' and nome='Babà al rum'")
 r=$(as $CAPO capo@x.it "select (public.br_salva('$CAPO', current_date, 'cena', jsonb_build_object('note_sala','ok','esauriti',jsonb_build_array('$C1')))).servizio"); chk "briefing salvato" "$r" "cena"
 r=$(as $CAPO capo@x.it "select attivo from public.sv_carta where id='$C1'"); chk "babà esaurito tolto dalla carta" "$r" "f"
@@ -160,6 +160,77 @@ r=$(as $CAPO capo@x.it "select stato||'/'||(select count(*) from public.pr_preno
 r=$(as $CAPO capo@x.it "select (public.sala_chiusura('$CAPO'))->'recap'"); chk "annullato › sparito dalla chiusura" "${r:-null}" "null"
 r=$(as $COMMIS commis@x.it "select (public.sala_recap_applica('$CAPO', null, '$REC'::jsonb, 'prova-recap-1'))->>'gia'"); chk "recap: dopo l'annullo si può riapplicare" "$r" "false"
 as $CAPO capo@x.it "update public.brigata set role='commis' where email='commis@x.it'" >/dev/null
+# ── BAR ──
+O="owner_id='$CAPO'"
+r=$(as $CAPO capo@x.it "select jsonb_array_length((public.ba_stato('$CAPO'))->'bottiglie')"); chk "bar demo: 18 bottiglie" "$r" "18"
+r=$(as $CAPO capo@x.it "select count(*) filter (where bar_drink_id is not null)||'/'||count(*) filter (where bar_bott_id is not null) from public.sv_carta where $O"); chk "bar › carta del Servizio: 9 drink e 7 bottiglie in carta" "$r" "9/7"
+r=$(as $COMMIS commis@x.it "with u as (update public.ba_bottiglie set prezzo=1 where $O returning 1) select count(*) from u"); chk "bar: il commis non cambia i prezzi" "$r" "0"
+r=$(asx $COMMIS commis@x.it "select public.ba_muovi((select id from public.ba_bottiglie where $O and nome='Gin Mare'), 'carico', 6)" | grep -c "barman, sommelier" || true); chk "bar: il commis non carica" "$r" "1"
+as $CAPO capo@x.it "update public.brigata set role='barman' where email='commis@x.it'" >/dev/null
+r=$(as $COMMIS commis@x.it "with u as (update public.ba_bottiglie set prezzo=15 where $O and nome='Gin Mare' returning 1) select count(*) from u"); chk "bar: il barman cura le bottiglie" "$r" "1"
+r=$(as $COMMIS commis@x.it "select (public.ba_muovi((select id from public.ba_bottiglie where $O and nome='Gin Mare'), 'inventario', 4, 0, null, null, null, true, 0.5)).aperta"); chk "bar: conta a decimi (4 piene + 0,5)" "$r" "0.500"
+as $CAPO capo@x.it "update public.brigata set role='commis' where email='commis@x.it'" >/dev/null
+SB=$(as $COMMIS commis@x.it "select (public.sv_apri((select id from public.sv_tavoli where num='D16' and $O), 2, 'Bar')).id")
+RN=$(as $COMMIS commis@x.it "with i as (insert into public.sv_righe(owner_id,seduta_id,carta_id,nome,qta,prezzo,portata) select '$CAPO','$SB',id,nome,2,prezzo,0 from public.sv_carta where $O and nome='Negroni' returning id) select id from i")
+r=$(as $CAPO capo@x.it "select string_agg(nome||'='||(piene+aperta), ' ' order by nome) from public.ba_bottiglie where $O and nome in ('Campari','Tanqueray No. Ten','Vermouth del Professore Rosso')"); chk "comanda: 2 Negroni scaricano 6 cl per bottiglia" "$r" "Campari=4.440 Tanqueray No. Ten=2.214 Vermouth del Professore Rosso=3.620"
+as $COMMIS commis@x.it "delete from public.sv_righe where id='$RN'" >/dev/null
+r=$(as $CAPO capo@x.it "select string_agg(nome||'='||(piene+aperta), ' ' order by nome) from public.ba_bottiglie where $O and nome in ('Campari','Tanqueray No. Ten')"); chk "riga tolta: le dosi tornano" "$r" "Campari=4.500 Tanqueray No. Ten=2.300"
+as $COMMIS commis@x.it "insert into public.sv_righe(owner_id,seduta_id,carta_id,nome,qta,prezzo,portata) select '$CAPO','$SB',id,nome,1,prezzo,0 from public.sv_carta where $O and nome='Gin Tonic Mediterraneo'" >/dev/null
+r=$(as $CAPO capo@x.it "select piene from public.ba_bottiglie where $O and nome='Tonica Fever-Tree'"); chk "comanda: la tonica si scarica a pezzi" "$r" "29"
+r=$(as $COMMIS commis@x.it "select piene||'/'||aperta from public.ba_muovi((select id from public.ba_bottiglie where $O and nome='Malfy Gin Limone'), 'vendita', 0, 15)"); chk "bottiglia aperta finita: si apre la piena da sola" "$r" "0/0.986"
+as $COMMIS commis@x.it "select public.ba_muovi((select id from public.ba_bottiglie where $O and nome='Ginger beer'), 'vendita', 8)" >/dev/null
+r=$(as $CAPO capo@x.it "select string_agg(nome||'='||attivo, ' ' order by nome) from public.sv_carta where $O and nome in ('Moscow Mule','Costiera Virgin','Negroni')"); chk "ginger beer finita: Moscow Mule e Virgin non si ordinano" "$r" "Costiera Virgin=false Moscow Mule=false Negroni=true"
+as $CAPO capo@x.it "select public.ba_muovi((select id from public.ba_bottiglie where $O and nome='Ginger beer'), 'carico', 6)" >/dev/null
+r=$(as $CAPO capo@x.it "select bool_and(attivo) from public.sv_carta where $O and nome in ('Moscow Mule','Costiera Virgin')"); chk "carico: tornano in carta" "$r" "t"
+r=$(as $COMMIS commis@x.it "select (public.ba_bic_muovi((select id from public.ba_bicchieri where $O and nome='Tumbler basso'), 2, 'rottura')).quantita"); chk "bicchieri: due tumbler rotti" "$r" "44"
+r=$(as $CAPO capo@x.it "select costo from public.ba_bic_mov where $O and motivo='rottura' and not demo"); chk "bicchieri: la rottura costa 13 €" "$r" "13.00"
+r=$(as $CAPO capo@x.it "select (select x->>'qta' from jsonb_array_elements((public.ba_stato('$CAPO'))->'venduti') x where x->>'drink_id' = (select id::text from public.ba_drink where $O and nome='Gin Tonic Mediterraneo'))"); chk "bar: i drink venduti dalle comande" "$r" "1"
+# ── OSPITALITÀ ──
+r=$(as $CAPO capo@x.it "select jsonb_array_length(x->'camere')||'/'||jsonb_array_length(x->'pacchetti')||'/'||jsonb_array_length(x->'soggiorni')||'/'||jsonb_array_length(x->'ordini') from public.os_stato('$CAPO', current_date) x"); chk "ospitalità demo: 12 camere, 5 pacchetti, 7 soggiorni, 2 room dining" "$r" "12/5/7/2"
+r=$(as 33333333-3333-3333-3333-333333333333 altro@x.it "select jsonb_array_length((public.os_stato('$CAPO', current_date))->'soggiorni')"); chk "estraneo: non vede i soggiorni" "$r" "0"
+DD="{\"nome\":\"Ferri\",\"telefono\":\"+39 340 000 1111\",\"arrivo\":\"$(date +%F)\",\"partenza\":\"$(date -d '+2 day' +%F)\",\"adulti\":2,\"camera_id\":\"$(psql -X -At -d $DB -c "select id from public.os_camere where owner_id='$CAPO' and num='101'" | tail -1)\",\"pacchetto_id\":\"$(psql -X -At -d $DB -c "select id from public.os_pacchetti where owner_id='$CAPO' and nome='Mezza pensione'" | tail -1)\",\"allergie\":[\"sedano\"],\"preferenze\":\"Cuscino alto\"}"
+r=$(asx $COMMIS commis@x.it "select public.os_soggiorno_salva('$CAPO', null, '$DD'::jsonb)" | grep -c "accoglienza" || true); chk "soggiorni: il commis non li prende" "$r" "1"
+as $CAPO capo@x.it "update public.brigata set role='hostess' where email='commis@x.it'" >/dev/null
+SF=$(as $COMMIS commis@x.it "select (public.os_soggiorno_salva('$CAPO', null, '$DD'::jsonb)).id")
+r=$(as $CAPO capo@x.it "select 'hotel' = any(tag) and allergie = '{sedano}' and preferenze = 'Cuscino alto' from public.pr_ospiti where $O and nome='Ferri'"); chk "soggiorno › scheda ospite delle Prenotazioni creata, con allergie e preferenze" "$r" "t"
+DX=$(echo "$DD" | sed 's/"Ferri"/"Galli"/; s/"+39 340 000 1111"/"+39 1"/')
+r=$(asx $COMMIS commis@x.it "select public.os_soggiorno_salva('$CAPO', null, '$DX'::jsonb)" | grep -c "occupata da Ferri" || true); chk "camera già presa in quelle notti: non si sovrappone" "$r" "1"
+as $CAPO capo@x.it "update public.pr_ospiti set allergie='{latte,sedano}' where $O and nome='Ferri'" >/dev/null
+r=$(as $CAPO capo@x.it "select allergie from public.os_soggiorni where id='$SF'"); chk "scheda ospite cambiata dalle Prenotazioni › il soggiorno si aggiorna" "$r" "{latte,sedano}"
+PF=$(as $COMMIS commis@x.it "select (public.os_prenota_cena('$SF', current_date, '20:00')).id")
+r=$(as $CAPO capo@x.it "select allergie::text||' '||(note like 'Camera 101 · Mezza pensione: cena inclusa%')||' '||coperti from public.pr_prenotazioni where id='$PF'"); chk "cena inclusa prenotata con camera, pacchetto e allergie" "$r" "{latte,sedano} true 2"
+r=$(as $COMMIS commis@x.it "select (public.os_soggiorno_stato('$SF', 'arrivato')).stato"); chk "check-in" "$r" "arrivato"
+as $CAPO capo@x.it "update public.pr_ospiti set allergie='{latte,sedano,uova}' where $O and nome='Ferri'" >/dev/null
+r=$(as $CAPO capo@x.it "select allergie from public.pr_prenotazioni where id='$PF'"); chk "allergia nuova › arriva anche alla cena già prenotata" "$r" "{latte,sedano,uova}"
+r=$(as $COMMIS commis@x.it "select (public.pr_arrivo('$PF', (select id from public.sv_tavoli where num='D17' and $O)))->'seduta'->>'id' is not null"); chk "la cena diventa un tavolo nel Servizio" "$r" "t"
+ST=$(as $CAPO capo@x.it "select seduta_id from public.pr_prenotazioni where id='$PF'")
+r=$(as $CAPO capo@x.it "select camera||' '||(soggiorno_id='$SF')||' '||allergie::text from public.sv_sedute where id='$ST'"); chk "il tavolo sa la camera e le allergie dell'ospite" "$r" "101 true {latte,sedano,uova}"
+as $COMMIS commis@x.it "insert into public.sv_righe(owner_id,seduta_id,nome,qta,prezzo,portata) values ('$CAPO','$ST','Menu della sera',2,30,1)" >/dev/null
+as $COMMIS commis@x.it "insert into public.sv_righe(owner_id,seduta_id,carta_id,nome,qta,prezzo,portata) select '$CAPO','$ST',id,nome,2,prezzo,0 from public.sv_carta where $O and nome='Negroni'" >/dev/null
+r=$(as $COMMIS commis@x.it "select (x->>'incluso')||'/'||(x->>'addebitato') from public.os_tavolo_in_camera('$ST', '$SF', 'm2', 28, current_date) x"); chk "conto in camera: cena inclusa 60 €, bevande 28 € sul conto" "$r" "60.00/28.00"
+r=$(as $CAPO capo@x.it "select stato||' '||totale from public.sv_sedute where id='$ST'"); chk "il tavolo si chiude come pagato" "$r" "chiuso 88.00"
+r=$(as $CAPO capo@x.it "select count(*) from public.os_uso where soggiorno_id='$SF' and voce='m2' and rif='$ST'"); chk "la cena inclusa risulta goduta" "$r" "1"
+AP0=$(as $CAPO capo@x.it "select piene+aperta from public.ba_bottiglie where $O and nome='Aperol'")
+RD="{\"soggiorno_id\":\"$SF\",\"ospiti\":2,\"righe\":[{\"carta_id\":\"$(psql -X -At -d $DB -c "select id from public.sv_carta where owner_id='$CAPO' and nome='Aperol Spritz'" | tail -1)\",\"qta\":2,\"prezzo\":1},{\"nome\":\"Frutta fresca\",\"qta\":1,\"prezzo\":8}]}"
+OR=$(as $COMMIS commis@x.it "select (public.os_ordina('$CAPO', '$RD'::jsonb)).id")
+r=$(as $CAPO capo@x.it "select totale||' '||camera||' '||allergie::text from public.os_ordini where id='$OR'"); chk "room dining: prezzi dalla carta (2×12 + 8), camera e allergie dal soggiorno" "$r" "32.00 101 {latte,sedano,uova}"
+r=$(as $CAPO capo@x.it "select round(($AP0 - (piene+aperta)) * 100, 1) from public.ba_bottiglie where $O and nome='Aperol'"); chk "room dining › il bar scarica 12 cl di Aperol" "$r" "12.0"
+r=$(as $CAPO capo@x.it "select importo||' '||incluso from public.os_addebiti where rif='$OR'"); chk "room dining › nel conto della camera" "$r" "32.00 false"
+as $COMMIS commis@x.it "select public.os_ordine_stato('$OR', 'annullato')" >/dev/null
+r=$(as $CAPO capo@x.it "select (select count(*) from public.os_addebiti where rif='$OR')||' '||(select round(piene+aperta - $AP0, 3) from public.ba_bottiglie where $O and nome='Aperol')"); chk "ordine annullato: via dal conto, l'Aperol torna" "$r" "0 0.000"
+ST1=$(psql -X -At -d $DB -c "select id from public.os_soggiorni where owner_id='$CAPO' and nome='Mr. & Mrs. Taylor'" | tail -1)
+RT="{\"soggiorno_id\":\"$ST1\",\"ospiti\":2,\"incluso_voce\":\"r1\",\"righe\":[{\"nome\":\"Colazione continentale\",\"qta\":2,\"prezzo\":18}]}"
+r=$(as $COMMIS commis@x.it "select incluso from public.os_ordina('$CAPO', '$RT'::jsonb)"); chk "colazione in camera inclusa nel pacchetto Romantico" "$r" "t"
+r=$(as $CAPO capo@x.it "select count(*) from public.os_addebiti where soggiorno_id='$ST1' and descrizione like 'Room dining · Colazione in camera' and incluso and importo=36"); chk "…si vede nel conto, ma non si paga" "$r" "1"
+r=$(as $COMMIS commis@x.it "select public.os_uso_segna('$SF', 'm1', current_date, true, 2)"); chk "colazione segnata" "$r" "1"
+r=$(asx $COMMIS commis@x.it "select public.os_uso_segna('$SF', 'zz', current_date, true)" | grep -c "non è incluso" || true); chk "un servizio che non è nel pacchetto non si segna" "$r" "1"
+r=$(as $COMMIS commis@x.it "select jsonb_array_length(public.os_in_casa('$CAPO', current_date))"); chk "Servizio: gli ospiti in casa (3 della demo + Ferri)" "$r" "4"
+as $CAPO capo@x.it "update public.brigata set role='commis' where email='commis@x.it'" >/dev/null
+r=$(asx $COMMIS commis@x.it "select public.os_soggiorno_stato('$SF', 'partito')" | grep -c "accoglienza" || true); chk "check-out: il commis no" "$r" "1"
+as $CAPO capo@x.it "select public.os_soggiorno_stato('$SF', 'partito')" >/dev/null
+r=$(as $CAPO capo@x.it "select (select stato from public.os_soggiorni where id='$SF')||' '||stato from public.os_camere where $O and num='101'"); chk "check-out: la camera passa «da rifare»" "$r" "partito da_rifare"
+r=$(as $COMMIS commis@x.it "select (public.os_camera_stato((select id from public.os_camere where $O and num='101'), 'pronta')).stato"); chk "pulizie: chiunque segna la camera pronta" "$r" "pronta"
+r=$(as $CAPO capo@x.it "select string_agg(distinct tipo, ',' order by tipo) from public.sala_eventi where owner_id='$CAPO' and modulo='ospitalita'"); chk "avvisi: arrivo, partenza e room dining" "$r" "checkin,partenza,room"
 r=$(as $CAPO capo@x.it "select (public.wl_ai_conta())->>'ok'"); chk "limite AI: conta le richieste" "$r" "true"
 psql -q -X -d $DB -c "insert into auth.users(id,email) values ('33333333-3333-3333-3333-333333333333','altro@x.it') on conflict do nothing" >/dev/null
 ZA=$(psql -X -At -d $DB -c "select id from public.sv_zone where owner_id='$CAPO' limit 1" | tail -1)   # un id visto altrove
@@ -170,5 +241,6 @@ n=$(psql -X -At -d $DB -c "select string_agg(c.conrelid::regclass || '.' || a.at
 chk "ogni collegamento ha il suo indice" "${n:-nessuno}" "nessuno"
 r=$(as $CAPO capo@x.it "select (public.sala_demo_togli('$CAPO'))->>'tolti'"); chk "togli demo" "$([ "$r" -gt 20 ] && echo ok)" "ok"
 r=$(as $CAPO capo@x.it "select count(*) from public.sv_tavoli where owner_id='$CAPO'"); chk "dopo: nessun tavolo demo" "$r" "0"
+r=$(as $CAPO capo@x.it "select (select count(*) from public.os_camere where owner_id='$CAPO' and demo)+(select count(*) from public.ba_bottiglie where owner_id='$CAPO' and demo)+(select count(*) from public.os_pacchetti where owner_id='$CAPO' and demo)"); chk "dopo: niente camere, pacchetti e bottiglie demo" "$r" "0"
 [ -n "${KEEP:-}" ] || psql -q -d postgres -c "drop database $DB" >/dev/null
 echo "Tutto a posto."
