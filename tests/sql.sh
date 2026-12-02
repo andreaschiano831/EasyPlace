@@ -54,6 +54,11 @@ r=$(as $COMMIS commis@x.it "select stato from public.pr_prenotazioni where id='$
 SD=$(as $COMMIS commis@x.it "select seduta_id from public.pr_prenotazioni where id='$P'")
 r=$(as $COMMIS commis@x.it "select (public.sv_conto('$SD', true, 200)).stato"); chk "chiusura del tavolo della prenotazione" "$r" "chiuso"
 r=$(as $COMMIS commis@x.it "select visite||'/'||spesa from public.pr_ospiti where nome='Laura Conti' and owner_id='$CAPO'"); chk "ospite: visita e spesa contate" "$r" "13/4820.00"
+OL=$(as $CAPO capo@x.it "select id from public.pr_ospiti where nome='Laura Conti' and owner_id='$CAPO'")
+r=$(as $COMMIS commis@x.it "select (s->>'arrivate')||'/'||(s->>'tavolo')||'/'||(s->>'no_show') from (select public.pr_ospite_storia('$OL') s) x"); chk "storia ospite: arrivi, tavolo preferito, no show" "$r" "1/D4/0"
+r=$(as $COMMIS commis@x.it "select jsonb_array_length(public.pr_cerca('$CAPO', 'conti'))||'/'||jsonb_array_length(public.pr_cerca('$CAPO', '555 88'))"); chk "cerca per nome e per telefono" "$r" "1/1"
+r=$(as $COMMIS commis@x.it "select jsonb_array_length((public.pr_stato('$CAPO', current_date, current_date))->'liberano') = (select count(*) from public.sv_sedute where owner_id='$CAPO' and stato<>'chiuso')"); chk "stima dei tavoli che si liberano" "$r" "t"
+r=$(as $COMMIS commis@x.it "select min((x->>'minuti')::int) from jsonb_array_elements((public.pr_stato('$CAPO', current_date, current_date))->'liberano') x where x->>'stato'='conto'"); chk "tavolo al conto: si libera tra 8 minuti" "${r:-8}" "8"
 P2=$(as $CAPO capo@x.it "select id from public.pr_prenotazioni where nome='Greco' and owner_id='$CAPO'")
 r=$(asx $COMMIS commis@x.it "select public.pr_arrivo('$P2')" | grep -c "Scegli il tavolo" || true); chk "arrivo senza tavolo: chiede quale" "$r" "1"
 r=$(as $COMMIS commis@x.it "select (public.pr_arrivo('$P2', (select id from public.sv_tavoli where num='D6' and owner_id='$CAPO')))->>'tavolo'"); chk "arrivo su tavolo scelto" "$r" "D6"
@@ -69,7 +74,20 @@ r=$(as $COMMIS commis@x.it "select bottiglie from public.ca_vini where nome='Tau
 as $CAPO capo@x.it "select public.ca_muovi(id,'rottura',2) from public.ca_vini where nome='Barolo Bricco Boschis' and owner_id='$CAPO'" >/dev/null
 r=$(as $CAPO capo@x.it "select attivo from public.sv_carta where owner_id='$CAPO' and nome like 'Barolo%'"); chk "bottiglie finite: il Barolo non si ordina più" "$r" "f"
 r=$(asx $COMMIS commis@x.it "select public.ca_muovi(id,'carico',10) from public.ca_vini where nome='Barolo Bricco Boschis' and owner_id='$CAPO'" | grep -c "sommelier" || true); chk "il commis non carica la cantina" "$r" "1"
+r=$(as $CAPO capo@x.it "select aperta_il > now() - interval '1 minute' from public.ca_vini where nome='Lacryma Christi Rosato' and owner_id='$CAPO'"); chk "bottiglia al calice: si sa da quando è aperta" "$r" "t"
+as $CAPO capo@x.it "select public.ca_muovi(id,'rottura',0,2) from public.ca_vini where nome='Lacryma Christi Rosato' and owner_id='$CAPO'" >/dev/null
+r=$(as $CAPO capo@x.it "select calici_aperti||'/'||coalesce(aperta_il::text,'chiusa') from public.ca_vini where nome='Lacryma Christi Rosato' and owner_id='$CAPO'"); chk "bottiglia aperta svuotata: torna chiusa" "$r" "0/chiusa"
+r=$(as $COMMIS commis@x.it "select (x->>'b30')::numeric > 0 from jsonb_array_elements((public.ca_stato('$CAPO'))->'rotazione') x join public.ca_vini v on v.id = (x->>'vino_id')::uuid where v.nome='Lacryma Christi Rosato'"); chk "rotazione: uscite degli ultimi 30 giorni" "$r" "t"
 # ── briefing: prenotazioni dentro, esauriti fuori dalla carta ──
+as $CAPO capo@x.it "select public.br_salva('$CAPO', current_date + 3, 'cena', '{\"piatti\":[{\"nome\":\"Crudo di ricciola\",\"prezzo\":26,\"portata\":1,\"allergeni\":[\"pesce\"]}]}'::jsonb)" >/dev/null
+r=$(as $CAPO capo@x.it "select categoria||'/'||prezzo||'/'||array_to_string(allergeni,',') from public.sv_carta where owner_id='$CAPO' and nome='Crudo di ricciola'"); chk "piatto del giorno nella carta del Servizio" "$r" "Fuori carta/26.00/pesce"
+as $CAPO capo@x.it "select public.br_salva('$CAPO', current_date + 3, 'cena', '{\"piatti\":[]}'::jsonb)" >/dev/null
+r=$(as $CAPO capo@x.it "select count(*) from public.sv_carta where owner_id='$CAPO' and nome='Crudo di ricciola'"); chk "tolto dal briefing: esce dalla carta" "$r" "0"
+DQ=$(as $CAPO capo@x.it "select id from public.br_dotazione where owner_id='$CAPO' and nome='Calici acqua'")
+DQ0=$(as $CAPO capo@x.it "select quantita from public.br_dotazione where id='$DQ'")
+r=$(as $COMMIS commis@x.it "select (public.br_dot_muovi('$DQ', 3, 'rottura')).quantita"); chk "rottura segnata dal commis" "$r" "$((DQ0 - 3))"
+r=$(as $COMMIS commis@x.it "select (x->>'pezzi')::int from jsonb_array_elements((public.br_oggi('$CAPO', current_date, 'cena'))->'rotture') x where x->>'nome'='Calici acqua'"); chk "rotture del mese nel briefing" "$r" "3"
+r=$(as $COMMIS commis@x.it "select jsonb_array_length((public.br_oggi('$CAPO', current_date, 'cena'))->'storia') > 0 and jsonb_array_length((public.br_oggi('$CAPO', current_date, 'cena'))->'vini') > 0"); chk "storia della checklist e vini da proporre" "$r" "t"
 r=$(as $CAPO capo@x.it "select jsonb_array_length((public.br_oggi('$CAPO', current_date, 'cena'))->'prenotazioni')"); chk "briefing: prenotazioni della cena (4 confermate/arrivate)" "$r" "4"
 C1=$(as $CAPO capo@x.it "select id from public.sv_carta where owner_id='$CAPO' and nome='Babà al rum'")
 r=$(as $CAPO capo@x.it "select (public.br_salva('$CAPO', current_date, 'cena', jsonb_build_object('note_sala','ok','esauriti',jsonb_build_array('$C1')))).servizio"); chk "briefing salvato" "$r" "cena"
@@ -83,7 +101,7 @@ r=$(as $CAPO capo@x.it "select count(*) from public.br_dotazione where owner_id=
 # ── back end: eventi, chiusura di giornata, chiavi, integrità ──
 r=$(as $CAPO capo@x.it "select count(*) from public.sala_eventi where owner_id='$CAPO' and tipo='conto'"); chk "evento «conto chiesto» scritto dal database" "$r" "1"
 r=$(as $CAPO capo@x.it "select count(*) from public.sala_eventi where owner_id='$CAPO' and tipo in ('aperto','chiuso','marcia','spostato')" ); chk "eventi del servizio (aperture, marce, chiusure, spostamenti)" "$([ "$r" -ge 6 ] && echo ok || echo $r)" "ok"
-r=$(as $CAPO capo@x.it "select count(*) from public.sala_eventi where owner_id='$CAPO' and tipo='briefing'"); chk "evento briefing (salvato due volte, il «letto» non conta)" "$r" "2"
+r=$(as $CAPO capo@x.it "select count(*) from public.sala_eventi where owner_id='$CAPO' and tipo='briefing'"); chk "evento briefing (salvato quattro volte, il «letto» non conta)" "$r" "4"
 r=$(as $CAPO capo@x.it "select count(*) from public.sala_eventi where tipo='finito'"); chk "evento vino finito (Barolo)" "$r" "1"
 r=$(as $COMMIS commis@x.it "select count(*) from public.sala_diario('$CAPO', 100)"); chk "il commis legge il diario" "$([ "$r" -ge 8 ] && echo ok || echo $r)" "ok"
 r=$(asx $COMMIS commis@x.it "insert into public.sala_eventi(owner_id,modulo,tipo,titolo) values ('$CAPO','x','x','falso')" | grep -c "permission denied" || true); chk "nessuno scrive eventi a mano" "$r" "1"
@@ -135,6 +153,7 @@ r=$(as $CAPO capo@x.it "select coperti||' '||ora from public.pr_prenotazioni whe
 r=$(as $CAPO capo@x.it "select $Q0 - quantita from public.br_dotazione where id='$DT'"); chk "recap › dotazione: rotture" "$r" "2"
 r=$(as $CAPO capo@x.it "select attivo from public.sv_carta where id='$CR'"); chk "recap › carta: esaurito tolto" "$r" "f"
 r=$(as $CAPO capo@x.it "select (public.sala_chiusura('$CAPO'))->'recap'->'cassa'->>'incasso'"); chk "recap nella chiusura: incasso dal foglio" "$r" "1830"
+r=$(as $CAPO capo@x.it "select count(*) from public.br_dot_mov where dotazione_id='$DT' and motivo='rottura' and delta=-2"); chk "recap › rotture anche nella storia della dotazione" "$r" "1"
 r=$(as $COMMIS commis@x.it "select (public.sala_recap_annulla('$RID'))->>'annullati'"); chk "recap annullato: 6 modifiche" "$r" "6"
 r=$(as $CAPO capo@x.it "select bottiglie||'/'||calici_aperti from public.ca_vini where id='$VB'"); chk "annullato › cantina com'era" "$r" "$B0"
 r=$(as $CAPO capo@x.it "select stato||'/'||(select count(*) from public.pr_prenotazioni where nome='Verdi da telefono')||'/'||(select quantita from public.br_dotazione where id='$DT')||'/'||(select attivo from public.sv_carta where id='$CR') from public.pr_prenotazioni where id='$PN'"); chk "annullato › prenotazioni, dotazione e carta com'erano" "$r" "confermata/0/$Q0/true"

@@ -33,6 +33,14 @@ create table if not exists public.ca_vini (
   created_at    timestamptz not null default now()
 );
 create index if not exists ca_vini_owner on public.ca_vini(owner_id, tipologia, nome);
+-- v2: fornitore e scorta ideale (per gli ordini), scheda di servizio, quando è stata aperta la bottiglia al calice
+alter table public.ca_vini add column if not exists fornitore text;
+alter table public.ca_vini add column if not exists obiettivo int check (obiettivo is null or obiettivo >= 0);
+alter table public.ca_vini add column if not exists temperatura text;
+alter table public.ca_vini add column if not exists bicchiere text;
+alter table public.ca_vini add column if not exists decantare boolean not null default false;
+alter table public.ca_vini add column if not exists racconto text;
+alter table public.ca_vini add column if not exists aperta_il timestamptz;
 
 create table if not exists public.ca_movimenti (
   id         uuid primary key default gen_random_uuid(),
@@ -74,7 +82,7 @@ grant select on public.ca_movimenti to authenticated;
 -- per l'inventario p_bottiglie è il conto vero. Un calice apre una bottiglia nuova quando quella aperta è finita.
 create or replace function public.ca_muovi(p_vino uuid, p_tipo text, p_bottiglie int default 0, p_calici int default 0, p_nota text default null, p_riga uuid default null, p_chk boolean default true)
 returns public.ca_vini language plpgsql security definer set search_path = public as $$
-declare v public.ca_vini; db int := 0; dc int := 0; k int; val numeric;
+declare v public.ca_vini; db int := 0; dc int := 0; k int; val numeric; apre boolean := false;
 begin
   select * into v from public.ca_vini where id = p_vino for update;
   if v.id is null then raise exception 'Vino non trovato'; end if;
@@ -85,13 +93,17 @@ begin
   elsif p_tipo = 'calice' then
     k := greatest(coalesce(p_calici, 1), 1);
     while k > 0 loop
-      if v.calici_aperti + dc = 0 then db := db - 1; dc := dc + v.calici_bottiglia; end if;
+      if v.calici_aperti + dc = 0 then db := db - 1; dc := dc + v.calici_bottiglia; apre := true; end if;
       dc := dc - 1; k := k - 1;
     end loop;
   else db := -greatest(coalesce(p_bottiglie, 1), 0); dc := -least(greatest(coalesce(p_calici, 0), 0), v.calici_aperti);
   end if;
   val := round(coalesce(v.costo, 0) * (db + dc::numeric / v.calici_bottiglia), 2);
+  if p_tipo = 'inventario' and v.calici_aperti = 0 and v.calici_aperti + dc > 0 then apre := true; end if;
   update public.ca_vini set bottiglie = bottiglie + db, calici_aperti = greatest(0, calici_aperti + dc) where id = v.id returning * into v;
+  -- la bottiglia al calice: da quando è aperta (per non servire un vino stanco)
+  if v.calici_aperti = 0 and v.aperta_il is not null then update public.ca_vini set aperta_il = null where id = v.id returning * into v;
+  elsif v.calici_aperti > 0 and (apre or v.aperta_il is null) then update public.ca_vini set aperta_il = now() where id = v.id returning * into v; end if;
   insert into public.ca_movimenti(owner_id, vino_id, tipo, bottiglie, calici, valore, riga_id, nota, by_user)
   values (v.owner_id, v.id, p_tipo, db, dc, case when v.costo is null then null else val end, p_riga, nullif(trim(p_nota), ''), auth.uid());
   return v;
@@ -164,7 +176,13 @@ create or replace function public.ca_stato(p_owner uuid)
 returns jsonb language sql stable security invoker set search_path = public as $$
   select jsonb_build_object(
     'vini', coalesce((select jsonb_agg(v order by v.tipologia, v.nome) from public.ca_vini v where v.owner_id = p_owner), '[]'::jsonb),
-    'movimenti', coalesce((select jsonb_agg(m order by m.at desc) from (select * from public.ca_movimenti where owner_id = p_owner and at > now() - interval '60 days' order by at desc limit 400) m), '[]'::jsonb)
+    'movimenti', coalesce((select jsonb_agg(m order by m.at desc) from (select * from public.ca_movimenti where owner_id = p_owner and at > now() - interval '60 days' order by at desc limit 400) m), '[]'::jsonb),
+    -- rotazione: bottiglie (calici compresi) uscite negli ultimi 30 e 90 giorni, e l'ultima uscita
+    'rotazione', coalesce((select jsonb_agg(x) from (select jsonb_build_object('vino_id', m.vino_id,
+        'b30', round(sum(case when m.at > now() - interval '30 days' then -m.bottiglie - m.calici::numeric / v.calici_bottiglia else 0 end), 1),
+        'b90', round(sum(-m.bottiglie - m.calici::numeric / v.calici_bottiglia), 1), 'ultima', max(m.at)) x
+      from public.ca_movimenti m join public.ca_vini v on v.id = m.vino_id
+      where m.owner_id = p_owner and m.tipo in ('vendita', 'calice') and m.at > now() - interval '90 days' group by m.vino_id) q), '[]'::jsonb)
   );
 $$;
 revoke all on function public.ca_stato(uuid) from public;
@@ -211,6 +229,6 @@ do $$ declare t text; begin
   end if;
 end $$;
 
-insert into public.sala_schema(file, versione) values ('cantina', 1) on conflict (file) do update set versione = excluded.versione, at = now();
+insert into public.sala_schema(file, versione) values ('cantina', 2) on conflict (file) do update set versione = excluded.versione, at = now();
 notify pgrst, 'reload schema';
 -- ═══ Fine: se vedi questa riga hai copiato tutto ═══

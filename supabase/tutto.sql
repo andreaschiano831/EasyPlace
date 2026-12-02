@@ -825,6 +825,10 @@ create index if not exists pr_pren_giorno on public.pr_prenotazioni(owner_id, gi
 create index if not exists pr_pren_ospite on public.pr_prenotazioni(ospite_id);
 create index if not exists pr_pren_tavolo on public.pr_prenotazioni(tavolo_id);
 create index if not exists pr_pren_seduta on public.pr_prenotazioni(seduta_id);
+-- v2: conferma del cliente (promemoria del giorno prima), durata prevista, etichette dell'ospite
+alter table public.pr_prenotazioni add column if not exists confermata_il timestamptz;
+alter table public.pr_prenotazioni add column if not exists durata int check (durata is null or durata between 30 and 480);
+alter table public.pr_ospiti add column if not exists tag text[] not null default '{}';
 create index if not exists pr_pren_by on public.pr_prenotazioni(created_by);
 
 alter table public.pr_ospiti enable row level security;
@@ -843,7 +847,7 @@ create policy p_del on public.pr_prenotazioni for delete to authenticated using 
 revoke all on public.pr_ospiti, public.pr_prenotazioni from anon;
 grant select, insert, update, delete on public.pr_ospiti, public.pr_prenotazioni to authenticated;
 
--- tutto quello che serve all'agenda di un periodo
+-- tutto quello che serve all'agenda di un periodo; «liberano» = tra quanto (stima, in minuti) si libera ogni tavolo aperto
 create or replace function public.pr_stato(p_owner uuid, p_dal date, p_al date)
 returns jsonb language sql stable security invoker set search_path = public as $$
   select jsonb_build_object(
@@ -851,8 +855,45 @@ returns jsonb language sql stable security invoker set search_path = public as $
     'ospiti', coalesce((select jsonb_agg(o order by o.nome) from public.pr_ospiti o where o.owner_id = p_owner), '[]'::jsonb),
     'tavoli', coalesce((select jsonb_agg(jsonb_build_object('id', t.id, 'num', t.num, 'posti', t.posti, 'zona_id', t.zona_id) order by t.num) from public.sv_tavoli t where t.owner_id = p_owner), '[]'::jsonb),
     'zone', coalesce((select jsonb_agg(jsonb_build_object('id', z.id, 'nome', z.nome, 'colore', z.colore) order by z.ordine) from public.sv_zone z where z.owner_id = p_owner), '[]'::jsonb),
-    'aperti', coalesce((select jsonb_agg(s.tavolo_id) from public.sv_sedute s where s.owner_id = p_owner and s.stato <> 'chiuso'), '[]'::jsonb)
+    'aperti', coalesce((select jsonb_agg(s.tavolo_id) from public.sv_sedute s where s.owner_id = p_owner and s.stato <> 'chiuso'), '[]'::jsonb),
+    'liberano', coalesce((select jsonb_agg(jsonb_build_object('tavolo_id', s.tavolo_id, 'stato', s.stato, 'coperti', s.coperti,
+        'minuti', case when s.stato = 'conto' then 8 when u.n = 0 then 75 else least(120, 12 + 18 * u.da_fare) end))
+      from public.sv_sedute s
+      cross join lateral (select count(*) n, count(*) filter (where not fatto) da_fare from (select bool_and(r.stato = 'servito') fatto from public.sv_righe r where r.seduta_id = s.id and r.portata > 0 group by r.portata) x) u
+      where s.owner_id = p_owner and s.stato <> 'chiuso'), '[]'::jsonb),
+    'impostazioni', coalesce((select m.settings from public.sala_moduli m where m.owner_id = p_owner and m.module_id = 'prenotazioni'), '{}'::jsonb)
   );
+$$;
+
+-- la storia di un ospite: prenotazioni, affidabilità, cosa prende di solito, il tavolo preferito
+create or replace function public.pr_ospite_storia(p_ospite uuid)
+returns jsonb language sql stable security invoker set search_path = public as $$
+  select jsonb_build_object(
+    'prenotazioni', coalesce((select jsonb_agg(x) from (select jsonb_build_object('id', p.id, 'giorno', p.giorno, 'ora', p.ora, 'coperti', p.coperti, 'stato', p.stato, 'occasione', p.occasione, 'tavolo', t.num, 'totale', s.totale) x
+        from public.pr_prenotazioni p left join public.sv_tavoli t on t.id = p.tavolo_id left join public.sv_sedute s on s.id = p.seduta_id
+       where p.ospite_id = p_ospite order by p.giorno desc, p.ora desc limit 30) q), '[]'::jsonb),
+    'no_show', (select count(*) from public.pr_prenotazioni where ospite_id = p_ospite and stato = 'no_show'),
+    'cancellate', (select count(*) from public.pr_prenotazioni where ospite_id = p_ospite and stato = 'cancellata'),
+    'arrivate', (select count(*) from public.pr_prenotazioni where ospite_id = p_ospite and stato = 'arrivata'),
+    'piatti', coalesce((select jsonb_agg(x) from (select jsonb_build_object('nome', r.nome, 'qta', sum(r.qta)) x
+        from public.sv_righe r join public.pr_prenotazioni p on p.seduta_id = r.seduta_id where p.ospite_id = p_ospite and r.portata > 0
+       group by r.nome order by sum(r.qta) desc, r.nome limit 8) q), '[]'::jsonb),
+    'bevande', coalesce((select jsonb_agg(x) from (select jsonb_build_object('nome', r.nome, 'qta', sum(r.qta)) x
+        from public.sv_righe r join public.pr_prenotazioni p on p.seduta_id = r.seduta_id where p.ospite_id = p_ospite and r.portata = 0
+       group by r.nome order by sum(r.qta) desc, r.nome limit 5) q), '[]'::jsonb),
+    'tavolo', (select t.num from public.pr_prenotazioni p join public.sv_tavoli t on t.id = p.tavolo_id where p.ospite_id = p_ospite and p.stato = 'arrivata' group by t.num order by count(*) desc, max(p.giorno) desc limit 1)
+  );
+$$;
+
+-- cerca ovunque: nome o telefono, anche nei giorni passati
+create or replace function public.pr_cerca(p_owner uuid, p_q text)
+returns jsonb language sql stable security invoker set search_path = public as $$
+  select coalesce(jsonb_agg(x), '[]'::jsonb) from (
+    select to_jsonb(p) x from public.pr_prenotazioni p
+     where p.owner_id = p_owner and length(trim(coalesce(p_q, ''))) >= 2
+       and (p.nome ilike '%' || replace(replace(trim(p_q), '%', ''), '_', '') || '%'
+            or (length(regexp_replace(p_q, '\D', '', 'g')) >= 4 and regexp_replace(coalesce(p.telefono, ''), '\D', '', 'g') like '%' || regexp_replace(p_q, '\D', '', 'g') || '%'))
+     order by abs(p.giorno - current_date), p.ora limit 40) q;
 $$;
 
 -- gli ospiti arrivano: si apre il tavolo nel Servizio (quello assegnato o quello scelto adesso)
@@ -869,8 +910,8 @@ begin
   update public.pr_prenotazioni set stato = 'arrivata', arrivata_il = now(), seduta_id = s.id, tavolo_id = s.tavolo_id where id = p.id;
   return jsonb_build_object('seduta', to_jsonb(s), 'tavolo', s.tavolo_num);
 end $$;
-revoke all on function public.pr_stato(uuid, date, date), public.pr_arrivo(uuid, uuid) from public;
-grant execute on function public.pr_stato(uuid, date, date), public.pr_arrivo(uuid, uuid) to authenticated;
+revoke all on function public.pr_stato(uuid, date, date), public.pr_arrivo(uuid, uuid), public.pr_ospite_storia(uuid), public.pr_cerca(uuid, text) from public;
+grant execute on function public.pr_stato(uuid, date, date), public.pr_arrivo(uuid, uuid), public.pr_ospite_storia(uuid), public.pr_cerca(uuid, text) to authenticated;
 
 -- il tavolo si chiude: la scheda ospite conta la visita e la spesa
 create or replace function public.pr_visita() returns trigger language plpgsql security definer set search_path = public as $$
@@ -920,7 +961,7 @@ do $$ declare t text; begin
   end if;
 end $$;
 
-insert into public.sala_schema(file, versione) values ('prenotazioni', 1) on conflict (file) do update set versione = excluded.versione, at = now();
+insert into public.sala_schema(file, versione) values ('prenotazioni', 2) on conflict (file) do update set versione = excluded.versione, at = now();
 notify pgrst, 'reload schema';
 
 
@@ -960,6 +1001,14 @@ create table if not exists public.ca_vini (
   created_at    timestamptz not null default now()
 );
 create index if not exists ca_vini_owner on public.ca_vini(owner_id, tipologia, nome);
+-- v2: fornitore e scorta ideale (per gli ordini), scheda di servizio, quando è stata aperta la bottiglia al calice
+alter table public.ca_vini add column if not exists fornitore text;
+alter table public.ca_vini add column if not exists obiettivo int check (obiettivo is null or obiettivo >= 0);
+alter table public.ca_vini add column if not exists temperatura text;
+alter table public.ca_vini add column if not exists bicchiere text;
+alter table public.ca_vini add column if not exists decantare boolean not null default false;
+alter table public.ca_vini add column if not exists racconto text;
+alter table public.ca_vini add column if not exists aperta_il timestamptz;
 
 create table if not exists public.ca_movimenti (
   id         uuid primary key default gen_random_uuid(),
@@ -1001,7 +1050,7 @@ grant select on public.ca_movimenti to authenticated;
 -- per l'inventario p_bottiglie è il conto vero. Un calice apre una bottiglia nuova quando quella aperta è finita.
 create or replace function public.ca_muovi(p_vino uuid, p_tipo text, p_bottiglie int default 0, p_calici int default 0, p_nota text default null, p_riga uuid default null, p_chk boolean default true)
 returns public.ca_vini language plpgsql security definer set search_path = public as $$
-declare v public.ca_vini; db int := 0; dc int := 0; k int; val numeric;
+declare v public.ca_vini; db int := 0; dc int := 0; k int; val numeric; apre boolean := false;
 begin
   select * into v from public.ca_vini where id = p_vino for update;
   if v.id is null then raise exception 'Vino non trovato'; end if;
@@ -1012,13 +1061,17 @@ begin
   elsif p_tipo = 'calice' then
     k := greatest(coalesce(p_calici, 1), 1);
     while k > 0 loop
-      if v.calici_aperti + dc = 0 then db := db - 1; dc := dc + v.calici_bottiglia; end if;
+      if v.calici_aperti + dc = 0 then db := db - 1; dc := dc + v.calici_bottiglia; apre := true; end if;
       dc := dc - 1; k := k - 1;
     end loop;
   else db := -greatest(coalesce(p_bottiglie, 1), 0); dc := -least(greatest(coalesce(p_calici, 0), 0), v.calici_aperti);
   end if;
   val := round(coalesce(v.costo, 0) * (db + dc::numeric / v.calici_bottiglia), 2);
+  if p_tipo = 'inventario' and v.calici_aperti = 0 and v.calici_aperti + dc > 0 then apre := true; end if;
   update public.ca_vini set bottiglie = bottiglie + db, calici_aperti = greatest(0, calici_aperti + dc) where id = v.id returning * into v;
+  -- la bottiglia al calice: da quando è aperta (per non servire un vino stanco)
+  if v.calici_aperti = 0 and v.aperta_il is not null then update public.ca_vini set aperta_il = null where id = v.id returning * into v;
+  elsif v.calici_aperti > 0 and (apre or v.aperta_il is null) then update public.ca_vini set aperta_il = now() where id = v.id returning * into v; end if;
   insert into public.ca_movimenti(owner_id, vino_id, tipo, bottiglie, calici, valore, riga_id, nota, by_user)
   values (v.owner_id, v.id, p_tipo, db, dc, case when v.costo is null then null else val end, p_riga, nullif(trim(p_nota), ''), auth.uid());
   return v;
@@ -1091,7 +1144,13 @@ create or replace function public.ca_stato(p_owner uuid)
 returns jsonb language sql stable security invoker set search_path = public as $$
   select jsonb_build_object(
     'vini', coalesce((select jsonb_agg(v order by v.tipologia, v.nome) from public.ca_vini v where v.owner_id = p_owner), '[]'::jsonb),
-    'movimenti', coalesce((select jsonb_agg(m order by m.at desc) from (select * from public.ca_movimenti where owner_id = p_owner and at > now() - interval '60 days' order by at desc limit 400) m), '[]'::jsonb)
+    'movimenti', coalesce((select jsonb_agg(m order by m.at desc) from (select * from public.ca_movimenti where owner_id = p_owner and at > now() - interval '60 days' order by at desc limit 400) m), '[]'::jsonb),
+    -- rotazione: bottiglie (calici compresi) uscite negli ultimi 30 e 90 giorni, e l'ultima uscita
+    'rotazione', coalesce((select jsonb_agg(x) from (select jsonb_build_object('vino_id', m.vino_id,
+        'b30', round(sum(case when m.at > now() - interval '30 days' then -m.bottiglie - m.calici::numeric / v.calici_bottiglia else 0 end), 1),
+        'b90', round(sum(-m.bottiglie - m.calici::numeric / v.calici_bottiglia), 1), 'ultima', max(m.at)) x
+      from public.ca_movimenti m join public.ca_vini v on v.id = m.vino_id
+      where m.owner_id = p_owner and m.tipo in ('vendita', 'calice') and m.at > now() - interval '90 days' group by m.vino_id) q), '[]'::jsonb)
   );
 $$;
 revoke all on function public.ca_stato(uuid) from public;
@@ -1138,7 +1197,7 @@ do $$ declare t text; begin
   end if;
 end $$;
 
-insert into public.sala_schema(file, versione) values ('cantina', 1) on conflict (file) do update set versione = excluded.versione, at = now();
+insert into public.sala_schema(file, versione) values ('cantina', 2) on conflict (file) do update set versione = excluded.versione, at = now();
 notify pgrst, 'reload schema';
 
 
@@ -1209,6 +1268,33 @@ create table if not exists public.br_dotazione (
 );
 create index if not exists br_dot_owner on public.br_dotazione(owner_id, categoria, nome);
 
+-- v2: piatti del giorno strutturati (vanno nella carta del Servizio), vini da proporre, orario e ruolo delle voci,
+-- nota sulla voce fatta, costo della dotazione e storia di rotture e perdite
+alter table public.br_briefing add column if not exists piatti jsonb not null default '[]'::jsonb;
+alter table public.br_briefing add column if not exists vini uuid[] not null default '{}';
+alter table public.br_check_voci add column if not exists entro time;
+alter table public.br_check_voci add column if not exists ruolo text;
+alter table public.br_check_fatti add column if not exists nota text;
+alter table public.br_dotazione add column if not exists costo numeric(10,2) check (costo is null or costo >= 0);
+create table if not exists public.br_dot_mov (
+  id           uuid primary key default gen_random_uuid(),
+  owner_id     uuid not null references auth.users(id) on delete cascade,
+  dotazione_id uuid not null references public.br_dotazione(id) on delete cascade,
+  delta        int not null,
+  motivo       text not null check (motivo in ('rottura','perso','carico','conta')),
+  at           timestamptz not null default now(),
+  by_user      uuid default auth.uid()
+);
+create index if not exists br_dot_mov_dot on public.br_dot_mov(dotazione_id, at desc);
+create index if not exists br_dot_mov_owner on public.br_dot_mov(owner_id, at desc);
+create index if not exists br_dot_mov_by on public.br_dot_mov(by_user);
+alter table public.br_dot_mov enable row level security;
+drop policy if exists dm_sel on public.br_dot_mov;
+create policy dm_sel on public.br_dot_mov for select to authenticated using ((owner_id = any ((select public.wl_sale(1))::uuid[])));
+revoke all on public.br_dot_mov from anon;
+revoke insert, update, delete on public.br_dot_mov from authenticated;
+grant select on public.br_dot_mov to authenticated;
+
 alter table public.br_briefing enable row level security;
 alter table public.br_check_voci enable row level security;
 alter table public.br_check_fatti enable row level security;
@@ -1221,10 +1307,12 @@ create policy b_all on public.br_briefing for all to authenticated using ((owner
 drop policy if exists cv_sel on public.br_check_voci; drop policy if exists cv_all on public.br_check_voci;
 create policy cv_sel on public.br_check_voci for select to authenticated using ((owner_id = any ((select public.wl_sale(1))::uuid[])));
 create policy cv_all on public.br_check_voci for all to authenticated using ((owner_id = any ((select public.wl_sale(4))::uuid[]))) with check ((owner_id = any ((select public.wl_sale(4))::uuid[])));
-drop policy if exists cf_sel on public.br_check_fatti; drop policy if exists cf_ins on public.br_check_fatti; drop policy if exists cf_del on public.br_check_fatti;
+drop policy if exists cf_sel on public.br_check_fatti; drop policy if exists cf_ins on public.br_check_fatti; drop policy if exists cf_del on public.br_check_fatti; drop policy if exists cf_upd on public.br_check_fatti;
 create policy cf_sel on public.br_check_fatti for select to authenticated using ((owner_id = any ((select public.wl_sale(1))::uuid[])));
 create policy cf_ins on public.br_check_fatti for insert to authenticated with check ((owner_id = any ((select public.wl_sale(1))::uuid[])) and fatto_da = (select auth.uid()));
 create policy cf_del on public.br_check_fatti for delete to authenticated using (fatto_da = (select auth.uid()) or (owner_id = any ((select public.wl_sale(2))::uuid[])));
+drop policy if exists cf_upd on public.br_check_fatti;
+create policy cf_upd on public.br_check_fatti for update to authenticated using (fatto_da = (select auth.uid()) or (owner_id = any ((select public.wl_sale(2))::uuid[]))) with check ((owner_id = any ((select public.wl_sale(1))::uuid[])));
 -- dotazione: tutti contano (quantità), maître e admin aggiungono e tolgono voci
 drop policy if exists d_sel on public.br_dotazione; drop policy if exists d_ins on public.br_dotazione; drop policy if exists d_upd on public.br_dotazione; drop policy if exists d_del on public.br_dotazione;
 create policy d_sel on public.br_dotazione for select to authenticated using ((owner_id = any ((select public.wl_sale(1))::uuid[])));
@@ -1257,23 +1345,65 @@ begin
     'voci', coalesce((select jsonb_agg(v order by v.momento, v.ordine, v.created_at) from public.br_check_voci v where v.owner_id = p_owner), '[]'::jsonb),
     'fatti', coalesce((select jsonb_agg(f) from public.br_check_fatti f where f.owner_id = p_owner and f.giorno = p_giorno), '[]'::jsonb),
     'dotazione', coalesce((select jsonb_agg(d order by d.categoria, d.nome) from public.br_dotazione d where d.owner_id = p_owner), '[]'::jsonb),
-    'persone', coalesce((select jsonb_agg(x) from public.brigata_people(p_owner) x), '[]'::jsonb)
+    'persone', coalesce((select jsonb_agg(x) from public.brigata_people(p_owner) x), '[]'::jsonb),
+    'ranghi', coalesce((select jsonb_agg(jsonb_build_object('user_id', r.user_id, 'rango', r.rango)) from public.sala_ranghi r where r.owner_id = p_owner and r.rango is not null), '[]'::jsonb),
+    'tavoli', coalesce((select jsonb_agg(jsonb_build_object('num', t.num, 'rango', t.rango, 'posti', t.posti)) from public.sv_tavoli t where t.owner_id = p_owner), '[]'::jsonb),
+    -- la checklist degli ultimi 7 giorni: quante voci fatte su quante
+    'storia', coalesce((select jsonb_agg(jsonb_build_object('giorno', g::date, 'momento', m.momento,
+        'fatti', (select count(*) from public.br_check_fatti f join public.br_check_voci v on v.id = f.voce_id where f.owner_id = p_owner and f.giorno = g::date and v.momento = m.momento),
+        'voci', m.n) order by g, m.momento)
+      from generate_series(p_giorno - 6, p_giorno, interval '1 day') g
+      cross join (select momento, count(*) n from public.br_check_voci where owner_id = p_owner and momento in ('apertura', 'chiusura') group by momento) m), '[]'::jsonb),
+    -- rotture e perdite del mese, a pezzi e in euro
+    'rotture', coalesce((select jsonb_agg(x) from (select jsonb_build_object('dotazione_id', d.id, 'nome', d.nome, 'pezzi', -sum(mv.delta), 'euro', round(-sum(mv.delta) * coalesce(d.costo, 0), 2)) x
+        from public.br_dot_mov mv join public.br_dotazione d on d.id = mv.dotazione_id
+       where mv.owner_id = p_owner and mv.motivo in ('rottura', 'perso') and mv.at >= date_trunc('month', now()) group by d.id, d.nome, d.costo order by -sum(mv.delta) desc) q), '[]'::jsonb)
   ) into out;
+  -- i vini da proporre stasera: alto margine e fermi da un po' (se c'è la Cantina)
+  if to_regclass('public.ca_vini') is not null then
+    execute $q$ select coalesce(jsonb_agg(x), '[]'::jsonb) from (
+        select jsonb_build_object('id', v.id, 'nome', v.nome, 'annata', v.annata, 'produttore', v.produttore, 'tipologia', v.tipologia, 'prezzo', v.prezzo, 'prezzo_calice', v.prezzo_calice, 'al_calice', v.al_calice,
+                 'bottiglie', v.bottiglie, 'racconto', v.racconto, 'margine', case when v.costo is not null and v.prezzo is not null then v.prezzo - v.costo end,
+                 'ultima', (select max(m.at) from public.ca_movimenti m where m.vino_id = v.id and m.tipo in ('vendita','calice'))) x
+          from public.ca_vini v where v.owner_id = $1 and v.bottiglie > 0 and (v.in_carta or v.al_calice)
+         order by (case when v.costo is not null and v.prezzo is not null then v.prezzo - v.costo else 0 end) desc limit 30) q $q$ into pr using p_owner;
+    out := out || jsonb_build_object('vini', pr);
+  end if;
   return out;
 end $$;
 
 -- salva il briefing e applica gli esauriti alla carta (quelli tolti dalla lista tornano disponibili)
 create or replace function public.br_salva(p_owner uuid, p_giorno date, p_servizio text, p_dati jsonb)
 returns public.br_briefing language plpgsql security definer set search_path = public as $$
-declare b public.br_briefing; prima uuid[]; dopo uuid[];
+declare b public.br_briefing; prima uuid[]; dopo uuid[]; pv jsonb; pn jsonb := '[]'::jsonb; e jsonb; cid uuid; tenuti uuid[] := '{}';
 begin
   if not public.wl_can_lead(p_owner) then raise exception 'Il briefing lo scrivono chef de rang, sommelier, maître e admin'; end if;
-  select esauriti into prima from public.br_briefing where owner_id = p_owner and giorno = p_giorno and servizio = p_servizio;
+  select esauriti, piatti into prima, pv from public.br_briefing where owner_id = p_owner and giorno = p_giorno and servizio = p_servizio;
+  -- i piatti del giorno entrano nella carta del Servizio (categoria «Fuori carta») con prezzo, uscita e allergeni
+  for e in select * from jsonb_array_elements(coalesce(p_dati->'piatti', '[]'::jsonb)) loop
+    if length(trim(coalesce(e->>'nome', ''))) = 0 then continue; end if;
+    cid := nullif(e->>'carta_id', '')::uuid;
+    if cid is not null and exists (select 1 from public.sv_carta where id = cid and owner_id = p_owner) then
+      update public.sv_carta set nome = left(trim(e->>'nome'), 80), prezzo = nullif(e->>'prezzo', '')::numeric, portata = least(9, greatest(0, coalesce(nullif(e->>'portata', '')::int, 1))),
+             allergeni = coalesce((select array_agg(a) from jsonb_array_elements_text(coalesce(e->'allergeni', '[]'::jsonb)) a), '{}'), descrizione = nullif(trim(e->>'descrizione'), ''), attivo = true
+       where id = cid;
+    else
+      insert into public.sv_carta(owner_id, nome, categoria, portata, prezzo, allergeni, descrizione, attivo, ordine)
+      values (p_owner, left(trim(e->>'nome'), 80), 'Fuori carta', least(9, greatest(0, coalesce(nullif(e->>'portata', '')::int, 1))), nullif(e->>'prezzo', '')::numeric,
+              coalesce((select array_agg(a) from jsonb_array_elements_text(coalesce(e->'allergeni', '[]'::jsonb)) a), '{}'), nullif(trim(e->>'descrizione'), ''), true, 0)
+      returning id into cid;
+    end if;
+    tenuti := tenuti || cid;
+    pn := pn || (e || jsonb_build_object('carta_id', cid));
+  end loop;
+  -- quelli tolti dal briefing escono dalla carta
+  delete from public.sv_carta where owner_id = p_owner and categoria = 'Fuori carta' and id in (select (x->>'carta_id')::uuid from jsonb_array_elements(coalesce(pv, '[]'::jsonb)) x where x->>'carta_id' is not null) and not (id = any(tenuti));
   dopo := coalesce((select array_agg(x::uuid) from jsonb_array_elements_text(coalesce(p_dati->'esauriti', '[]'::jsonb)) x), '{}');
-  insert into public.br_briefing(owner_id, giorno, servizio, fuori_carta, note_sala, note_cucina, obiettivo, esauriti, letto_da, updated_by, updated_at)
-  values (p_owner, p_giorno, p_servizio, p_dati->>'fuori_carta', p_dati->>'note_sala', p_dati->>'note_cucina', p_dati->>'obiettivo', dopo, array[auth.uid()], auth.uid(), now())
+  insert into public.br_briefing(owner_id, giorno, servizio, fuori_carta, note_sala, note_cucina, obiettivo, esauriti, piatti, vini, letto_da, updated_by, updated_at)
+  values (p_owner, p_giorno, p_servizio, p_dati->>'fuori_carta', p_dati->>'note_sala', p_dati->>'note_cucina', p_dati->>'obiettivo', dopo, pn,
+          coalesce((select array_agg(x::uuid) from jsonb_array_elements_text(coalesce(p_dati->'vini', '[]'::jsonb)) x), '{}'), array[auth.uid()], auth.uid(), now())
   on conflict (owner_id, giorno, servizio) do update set fuori_carta = excluded.fuori_carta, note_sala = excluded.note_sala, note_cucina = excluded.note_cucina, obiettivo = excluded.obiettivo,
-    esauriti = excluded.esauriti, letto_da = array[auth.uid()], updated_by = auth.uid(), updated_at = now(), demo = false
+    esauriti = excluded.esauriti, piatti = excluded.piatti, vini = excluded.vini, letto_da = array[auth.uid()], updated_by = auth.uid(), updated_at = now(), demo = false
   returning * into b;
   update public.sv_carta set attivo = false where owner_id = p_owner and id = any(dopo);
   update public.sv_carta set attivo = true where owner_id = p_owner and id = any(coalesce(prima, '{}')) and not (id = any(dopo)) and vino_id is null;
@@ -1288,8 +1418,22 @@ begin
   update public.br_briefing set letto_da = array_append(array_remove(letto_da, auth.uid()), auth.uid()) where owner_id = p_owner and giorno = p_giorno and servizio = p_servizio;
   return found;
 end $$;
-revoke all on function public.br_oggi(uuid, date, text), public.br_salva(uuid, date, text, jsonb), public.br_letto(uuid, date, text) from public;
-grant execute on function public.br_oggi(uuid, date, text), public.br_salva(uuid, date, text, jsonb), public.br_letto(uuid, date, text) to authenticated;
+-- dotazione: rotture e perdite le segna chiunque; carichi e conte restano nella storia
+create or replace function public.br_dot_muovi(p_id uuid, p_delta int, p_motivo text)
+returns public.br_dotazione language plpgsql security definer set search_path = public as $$
+declare d public.br_dotazione; dl int;
+begin
+  select * into d from public.br_dotazione where id = p_id for update;
+  if d.id is null or not public.wl_can_read(d.owner_id) then raise exception 'Articolo non trovato'; end if;
+  if p_motivo not in ('rottura', 'perso', 'carico', 'conta') then raise exception 'Motivo non valido'; end if;
+  dl := case when p_motivo in ('rottura', 'perso') then -abs(coalesce(p_delta, 1)) when p_motivo = 'carico' then abs(coalesce(p_delta, 0)) else coalesce(p_delta, 0) end;
+  if d.quantita + dl < 0 then dl := -d.quantita; end if;
+  update public.br_dotazione set quantita = quantita + dl, contato_il = case when p_motivo = 'conta' then now() else contato_il end where id = d.id returning * into d;
+  if dl <> 0 then insert into public.br_dot_mov(owner_id, dotazione_id, delta, motivo) values (d.owner_id, d.id, dl, p_motivo); end if;
+  return d;
+end $$;
+revoke all on function public.br_oggi(uuid, date, text), public.br_salva(uuid, date, text, jsonb), public.br_letto(uuid, date, text), public.br_dot_muovi(uuid, int, text) from public;
+grant execute on function public.br_oggi(uuid, date, text), public.br_salva(uuid, date, text, jsonb), public.br_letto(uuid, date, text), public.br_dot_muovi(uuid, int, text) to authenticated;
 
 -- una sala nuova parte con checklist e dotazione di base (si possono cambiare)
 create or replace function public.br_base(p_owner uuid)
@@ -1348,7 +1492,7 @@ do $$ declare t text; begin
   end if;
 end $$;
 
-insert into public.sala_schema(file, versione) values ('briefing', 1) on conflict (file) do update set versione = excluded.versione, at = now();
+insert into public.sala_schema(file, versione) values ('briefing', 2) on conflict (file) do update set versione = excluded.versione, at = now();
 notify pgrst, 'reload schema';
 
 
@@ -1816,7 +1960,11 @@ begin
       select quantita into n from public.br_dotazione where id = x and owner_id = p_owner for update;
       if n is not null then
         update public.br_dotazione set quantita = greatest(0, n - q) where id = x;
-        eff := eff || jsonb_build_object('t', 'dot', 'id', x, 'q', least(q, n));
+        mid := null;
+        if to_regclass('public.br_dot_mov') is not null and least(q, n) > 0 then
+          execute 'insert into public.br_dot_mov(owner_id, dotazione_id, delta, motivo) values ($1, $2, $3, ''rottura'') returning id' into mid using p_owner, x, -least(q, n);
+        end if;
+        eff := eff || jsonb_build_object('t', 'dot', 'id', x, 'q', least(q, n), 'mov', mid);
       end if;
     end loop;
   end if;
@@ -1859,6 +2007,7 @@ begin
       delete from public.pr_prenotazioni where id = (e->>'id')::uuid and seduta_id is null and stato = 'confermata'; n := n + 1;
     elsif e->>'t' = 'dot' then
       update public.br_dotazione set quantita = quantita + (e->>'q')::int where id = (e->>'id')::uuid; n := n + 1;
+      if e->>'mov' is not null and to_regclass('public.br_dot_mov') is not null then execute 'delete from public.br_dot_mov where id = $1' using (e->>'mov')::uuid; end if;
     elsif e->>'t' = 'carta' then
       update public.sv_carta set attivo = true where id = (e->>'id')::uuid; n := n + 1;
     end if;

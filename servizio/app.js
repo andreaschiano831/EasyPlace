@@ -1061,7 +1061,7 @@
     var html = '<p class="lead">Piatti, vini e bevande che la brigata tocca per prendere le comande. L’uscita dice quando partono: «Subito» per bevande e vini, poi 1ª, 2ª…</p>' +
       '<div class="srch">' + IC.search + '<input id="cQ" placeholder="Cerca in carta" value="' + esc(S.cartaQ) + '" autocomplete="off"></div>' +
       (cats.length > 1 ? '<div class="chips"><button type="button" class="chip' + (!S.cartaCat ? ' on' : '') + '" data-cc="">Tutto<em>' + S.carta.length + '</em></button>' + cats.map(function (c) { return '<button type="button" class="chip' + (c === S.cartaCat ? ' on' : '') + '" data-cc="' + esc(c) + '">' + esc(c) + '<em>' + S.carta.filter(function (x) { return x.categoria === c; }).length + '</em></button>'; }).join('') + '</div>' : '') +
-      (can ? '<div class="row" style="margin:4px 0 12px"><button class="btn pri" id="cAdd">' + IC.plus + 'Nuova voce</button><button class="btn" id="cImp">Incolla una lista</button></div>' : '');
+      (can ? '<div class="sp-gbtns" style="margin:4px 0 12px"><button class="btn pri" id="cAdd">' + IC.plus + 'Nuova voce</button><button class="btn" id="cImp">Incolla una lista</button></div>' : '');
     var byCat = {}; l.forEach(function (c) { (byCat[c.categoria] = byCat[c.categoria] || []).push(c); });
     html += Object.keys(byCat).map(function (k) {
       return '<h3 class="h3">' + esc(k) + '<small>' + byCat[k].length + '</small></h3><div class="panel sp-carta">' + byCat[k].map(function (c) {

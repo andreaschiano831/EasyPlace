@@ -164,6 +164,25 @@ await step('Walk-in e lista d’attesa', async () => {
   if (!(await db("select 1 from pr_prenotazioni p join sv_sedute s on s.id=p.seduta_id where p.nome='Bruno' and p.canale='Walk-in'")).length) throw new Error('walk-in');
 });
 
+await step('Prenotazioni v2: capienza salvata, tavolo consigliato, conferma del cliente, storia dell’ospite', async () => {
+  await A.pg.click('.tabbar [data-t="agenda"]'); await A.pg.waitForTimeout(600);
+  await A.pg.click('#capE'); await A.pg.waitForTimeout(400); await A.pg.click('#cDur [data-v="150"]'); await A.pg.click('#cOk'); await A.pg.waitForTimeout(1200);
+  const st = (await db("select settings from sala_moduli where module_id='prenotazioni'"))[0];
+  if (!st || st.settings.durata !== 150 || !st.settings.capienza) throw new Error('impostazioni: ' + JSON.stringify(st));
+  await A.pg.click('[data-g="' + (await db("select to_char(current_date + 1, 'YYYY-MM-DD') g"))[0].g + '"]'); await A.pg.waitForTimeout(500);
+  await A.pg.click('#nuova'); await A.pg.waitForTimeout(500); await A.pg.fill('#pN', 'Galli'); await A.pg.click('[data-o="21:00"]'); await A.pg.waitForTimeout(200);
+  await A.pg.click('#pOk'); await A.pg.waitForTimeout(1500);
+  const g = (await db("select tavolo_id, durata from pr_prenotazioni where nome='Galli'"))[0];
+  if (!g || !g.tavolo_id) throw new Error('tavolo consigliato non salvato: ' + JSON.stringify(g));
+  await A.pg.click('#confB'); await A.pg.waitForTimeout(500); await A.pg.click('#sheet [data-cf]'); await A.pg.waitForTimeout(1200);
+  if (!(await db('select 1 from pr_prenotazioni where confermata_il is not null')).length) throw new Error('conferma del cliente');
+  await A.pg.keyboard.press('Escape'); await A.pg.waitForTimeout(300);
+  await A.pg.click('.tabbar [data-t="ospiti"]'); await A.pg.waitForTimeout(600);
+  await A.pg.click('.sp-ci2[data-o]:has-text("Laura Conti")'); await A.pg.waitForTimeout(1500);
+  if (!(await A.pg.$('#oSt .pr-aff'))) throw new Error('storia dell’ospite');
+  await A.pg.keyboard.press('Escape'); await A.pg.waitForTimeout(300);
+});
+
 console.log('Cantina');
 await step('Rottura, carico con costo, inventario, lista e sincronizzazione', async () => {
   await A.pg.vai('/cantina/');
@@ -193,11 +212,16 @@ await step('Briefing salvato, esaurito fuori carta, checklist e dotazione', asyn
   await A.pg.click('.tabbar [data-t="checklist"]'); await A.pg.waitForTimeout(600);
   await A.pg.click('.br-c'); await A.pg.waitForTimeout(1000);
   if ((await db("select count(*) n from br_check_fatti"))[0].n !== '1') throw new Error('spunta');
-  await A.pg.click('#cAdd'); await A.pg.waitForTimeout(1000);
-  if (!(await db("select 1 from br_check_voci where voce='Controllo luci esterne'")).length) throw new Error('voce nuova');
+  await A.pg.click('#cAdd'); await A.pg.waitForTimeout(500); await A.pg.fill('#vT', 'Controllo luci esterne'); await A.pg.fill('#vE', '19:00'); await A.pg.selectOption('#vR', 'commis'); await A.pg.click('#vOk'); await A.pg.waitForTimeout(1200);
+  if (!(await db("select 1 from br_check_voci where voce='Controllo luci esterne' and entro='19:00' and ruolo='commis'")).length) throw new Error('voce nuova con orario e ruolo');
+  await A.pg.click('.br-c.on'); await A.pg.waitForTimeout(500); await A.pg.fill('#nT', 'tutto acceso'); await A.pg.click('#nOk'); await A.pg.waitForTimeout(1200);
+  if (!(await db("select 1 from br_check_fatti where nota='tutto acceso'")).length) throw new Error('nota sulla voce (policy di modifica)');
   await A.pg.click('.tabbar [data-t="dotazione"]'); await A.pg.waitForTimeout(600);
   await A.pg.click('.br-d:has-text("Tovaglioli") [data-d="-1"]'); await A.pg.waitForTimeout(1300);
   if ((await db("select quantita from br_dotazione where nome='Tovaglioli'"))[0].quantita !== 299) throw new Error('dotazione');
+  if (!(await db("select 1 from br_dot_mov where motivo='conta' and delta=-1")).length) throw new Error('conta nella storia');
+  await A.pg.click('.br-d:has-text("Calici acqua") [data-rot]'); await A.pg.waitForTimeout(500); await A.pg.click('#rOk'); await A.pg.waitForTimeout(1300);
+  if (!(await db("select 1 from br_dot_mov where motivo='rottura' and delta=-1")).length) throw new Error('rottura');
 });
 console.log('Back end');
 await step('Eventi scritti dal database: diario nella home, database aggiornato', async () => {

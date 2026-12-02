@@ -94,7 +94,11 @@ begin
       select quantita into n from public.br_dotazione where id = x and owner_id = p_owner for update;
       if n is not null then
         update public.br_dotazione set quantita = greatest(0, n - q) where id = x;
-        eff := eff || jsonb_build_object('t', 'dot', 'id', x, 'q', least(q, n));
+        mid := null;
+        if to_regclass('public.br_dot_mov') is not null and least(q, n) > 0 then
+          execute 'insert into public.br_dot_mov(owner_id, dotazione_id, delta, motivo) values ($1, $2, $3, ''rottura'') returning id' into mid using p_owner, x, -least(q, n);
+        end if;
+        eff := eff || jsonb_build_object('t', 'dot', 'id', x, 'q', least(q, n), 'mov', mid);
       end if;
     end loop;
   end if;
@@ -137,6 +141,7 @@ begin
       delete from public.pr_prenotazioni where id = (e->>'id')::uuid and seduta_id is null and stato = 'confermata'; n := n + 1;
     elsif e->>'t' = 'dot' then
       update public.br_dotazione set quantita = quantita + (e->>'q')::int where id = (e->>'id')::uuid; n := n + 1;
+      if e->>'mov' is not null and to_regclass('public.br_dot_mov') is not null then execute 'delete from public.br_dot_mov where id = $1' using (e->>'mov')::uuid; end if;
     elsif e->>'t' = 'carta' then
       update public.sv_carta set attivo = true where id = (e->>'id')::uuid; n := n + 1;
     end if;

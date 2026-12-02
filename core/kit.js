@@ -96,6 +96,19 @@
       return (OB || rawRest)(path, opt);
     };
     K.rpc = function (fn, body) { return rawRest('rpc/' + fn, { method: 'POST', body: body || {} }); };
+    // l'AI (api/assist.js): foto ridotte sul telefono, richiesta con il token dell'utente
+    K.riduci = function (file, max) {
+      return new Promise(function (ok, ko) {
+        var img = new Image(), u = URL.createObjectURL(file);
+        img.onload = function () { var m = max || 1700, k = Math.min(1, m / Math.max(img.width, img.height)), c = document.createElement('canvas'); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k); c.getContext('2d').drawImage(img, 0, 0, c.width, c.height); URL.revokeObjectURL(u); ok(c.toDataURL('image/jpeg', .82)); };
+        img.onerror = function () { URL.revokeObjectURL(u); ko(new Error('Non riesco ad aprire la foto')); };
+        img.src = u;
+      });
+    };
+    K.ai = function (body) {
+      return token().then(function (tok) { return fetch('/api/assist', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + (tok || '') }, body: JSON.stringify(body) }); })
+        .then(function (r) { return r.json().catch(function () { return {}; }).then(function (j) { if (!r.ok) throw new Error(j.error || 'L’AI non risponde (' + r.status + ')'); return j; }); });
+    };
     K.post = function (t, body, ret) { return K.rest(t, { method: 'POST', headers: { Prefer: ret ? 'return=representation' : 'return=minimal' }, body: body }); };
     K.patch = function (t, id, body) { return K.rest(t + '?id=eq.' + id, { method: 'PATCH', headers: { Prefer: 'return=minimal' }, body: body }); };
     K.del = function (t, id) { return K.rest(t + '?id=eq.' + id, { method: 'DELETE' }); };

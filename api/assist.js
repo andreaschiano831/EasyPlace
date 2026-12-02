@@ -5,6 +5,12 @@
 // GET  /api/assist                                         -> { ok, configured }
 // POST /api/assist { mode:'recap', images:[…] | text, nomi:{ piatti, vini, dotazione, prenotati } }
 //      -> { recap: { cassa, venduto, vini, no_show, prenotazioni, rotture, esauriti, note }, ocr }
+// POST /api/assist { mode:'prenotazioni', images:[…] | text, giorno, nomi:{ ospiti } }
+//      -> { prenotazioni: [{ nome, giorno, ora, coperti, telefono, allergie, occasione, note }], ocr }
+//      (agenda di carta, messaggi WhatsApp o email, appunti presi al telefono)
+// POST /api/assist { mode:'vini', images:[…] | text, nomi:{ vini } }
+//      -> { documento: { fornitore, numero, data, righe:[{ nome, produttore, annata, formato, qta, prezzo }] }, ocr }
+//      (fattura o DDT del fornitore di vini: le bottiglie arrivate e il costo)
 //
 // La foto si legge in due passaggi per non inventare dati:
 //   1) il modello visivo trascrive ogni foto così com'è (anche a mano, colonne e caselle comprese)
@@ -111,6 +117,25 @@ const RECAP = 'Ricevi la trascrizione dei documenti di fine servizio di un risto
   'Se una voce corrisponde chiaramente a un NOME CONOSCIUTO (anche abbreviato, con errori di scrittura o in maiuscolo) usa ESATTAMENTE quel nome; altrimenti scrivilo con le maiuscole normali. ' +
   'Non tralasciare nessuna riga: se non sai dove metterla, mettila in "note" com’è scritta. Liste vuote se non c’è niente.';
 
+const OCR_PREN = 'Sei un sistema OCR di precisione per le prenotazioni di un ristorante: pagine dell’agenda di carta scritte a mano, schermate di messaggi (WhatsApp, email, SMS), appunti presi al telefono. ' +
+  'Trascrivi tutto riga per riga nello stesso ordine, con orari, numeri di persone e telefoni esattamente come sono scritti, e la data della pagina se c’è. Se una parola è incerta scrivila come la leggi. ' +
+  'Rispondi solo con la trascrizione. Se non c’è testo leggibile rispondi: NESSUN TESTO';
+const PREN = 'Ricevi la trascrizione di prenotazioni di un ristorante (agenda a mano, messaggi, appunti) e gli OSPITI CONOSCIUTI. Restituisci SOLO un oggetto JSON:\n' +
+  '{"prenotazioni":[{"nome":"","giorno":"AAAA-MM-GG","ora":"HH:MM","coperti":null,"telefono":"","allergie":[""],"occasione":"","note":""}]}\n' +
+  'REGOLE: una voce per prenotazione; non inventare. "giorno": la data della pagina o del messaggio; «oggi», «domani», «sabato», «il 14» calcolali dalla DATA DI OGGI (sempre nel futuro più vicino); se manca, la DATA DI OGGI. ' +
+  '"ora" in 24 ore (es. «8 e mezza» di sera → 20:30; «ore 9» per una cena → 21:00); se manca "". "coperti" = numero di persone (es. «x4», «4 pax», «in 4», «2+1 bambino» → 3). "telefono" come scritto. ' +
+  '"allergie" solo tra: glutine, crostacei, uova, pesce, arachidi, soia, latte, frutta a guscio, sedano, senape, sesamo, solfiti, lupini, molluschi (es. «celiaco» → glutine, «intollerante al lattosio» → latte). ' +
+  '"occasione" se scritta (compleanno, anniversario, lavoro…). "note" = il resto (seggiolone, tavolo fuori, torta…). Se il nome corrisponde chiaramente a un OSPITE CONOSCIUTO usa esattamente quel nome. Lista vuota se non ci sono prenotazioni.';
+
+const OCR_DOC = 'Sei un sistema OCR di precisione. Trascrivi ESATTAMENTE tutto il testo del documento (fattura, DDT o bolla di un fornitore di vini), riga per riga, nello stesso ordine. ' +
+  'Copia numeri, annate, formati, quantità e prezzi come sono scritti. Mantieni le righe delle tabelle sulla stessa riga separando le colonne con " | ". Se qualcosa non è leggibile scrivi [?]. ' +
+  'Rispondi solo con la trascrizione. Se non c’è testo leggibile rispondi: NESSUN TESTO';
+const VINI = 'Ricevi la trascrizione di una fattura o di un DDT di un fornitore di vini e l’elenco dei VINI IN CANTINA. Restituisci SOLO un oggetto JSON:\n' +
+  '{"fornitore":"","numero":"","data":"AAAA-MM-GG","righe":[{"nome":"","produttore":"","annata":null,"formato":"0,75 l","qta":null,"prezzo":null}]}\n' +
+  'REGOLE: una riga per vino; salta trasporto, cauzioni, contributi, IVA e totali. "qta" = numero di BOTTIGLIE (se è scritto in cartoni, moltiplica per le bottiglie del cartone se indicate, es. «2 ct x 6» → 12). ' +
+  '"prezzo" = costo di UNA bottiglia IVA esclusa, già scontato se c’è lo sconto di riga (numero col punto); se c’è solo l’importo di riga dividilo per le bottiglie. "annata" numero a 4 cifre o null. "formato" (0,375 l, 0,75 l, 1,5 l…) se scritto, altrimenti "0,75 l". ' +
+  '"fornitore" = chi emette il documento (non il destinatario). Se un vino corrisponde chiaramente a un VINO IN CANTINA usa esattamente quel nome (senza l’annata); altrimenti scrivi il nome del vino con le maiuscole normali e il produttore a parte. Non inventare righe.';
+
 function lista(x, n) { return (Array.isArray(x) ? x : []).map((v) => String(v || '').slice(0, 70)).filter(Boolean).slice(0, n || 300); }
 
 module.exports = async function handler(req, res) {
@@ -156,6 +181,53 @@ module.exports = async function handler(req, res) {
       const d = parseJson(j.text);
       if (!d) return res.status(502).json({ error: 'Non riesco a capire il foglio: riprova o scrivilo a mano' });
       return res.status(200).json({ recap: d, ocr: ocr });
+    }
+    if (body.mode === 'prenotazioni') {
+      let text = typeof body.text === 'string' ? body.text.trim().slice(0, 12000) : '', ocr = '';
+      const images = (Array.isArray(body.images) ? body.images : []).map((x) => String(x || '')).filter(Boolean).slice(0, 6);
+      if (images.some((x) => !/^data:image\/(jpeg|png|webp);base64,/.test(x))) return res.status(400).json({ error: 'Formato immagine non supportato' });
+      if (images.some((x) => x.length > 6e6)) return res.status(413).json({ error: 'Foto troppo grande' });
+      if (!images.length && text.length < 3) return res.status(400).json({ error: 'Manca il testo o la foto delle prenotazioni' });
+      if (images.length) {
+        const pages = [];
+        for (let i = 0; i < images.length; i++) {
+          const o = await chat(key, 'vision', OCR_PREN, 'Trascrivi le prenotazioni.', images[i], false);
+          if (o.error) return res.status(o.status >= 400 ? o.status : 502).json({ error: o.error });
+          if (!/^NESSUN TESTO/i.test(o.text)) pages.push(o.text);
+        }
+        if (!pages.length && text.length < 3) return res.status(422).json({ error: 'Non trovo testo leggibile: rifai la foto più vicina e dritta' });
+        ocr = pages.join('\n');
+        text = (ocr + (text ? '\n' + text : '')).slice(0, 20000);
+      }
+      const n = body.nomi || {};
+      const ctx = 'DATA DI OGGI: ' + String(body.giorno || new Date().toISOString().slice(0, 10)).slice(0, 10) + ' (' + String(body.giornoNome || '').slice(0, 20) + ')\nOSPITI CONOSCIUTI: ' + lista(n.ospiti, 300).join('; ');
+      const j = await chat(key, 'text', PREN, ctx + '\n\nPRENOTAZIONI\n' + text, null, true);
+      if (j.error) return res.status(j.status >= 400 ? j.status : 502).json({ error: j.error });
+      const d = parseJson(j.text);
+      if (!d || !Array.isArray(d.prenotazioni)) return res.status(502).json({ error: 'Non riesco a capire le prenotazioni: riprova o scrivile a mano' });
+      return res.status(200).json({ prenotazioni: d.prenotazioni.slice(0, 60), ocr: ocr });
+    }
+    if (body.mode === 'vini') {
+      let text = typeof body.text === 'string' ? body.text.trim().slice(0, 12000) : '', ocr = '';
+      const images = (Array.isArray(body.images) ? body.images : []).map((x) => String(x || '')).filter(Boolean).slice(0, 6);
+      if (images.some((x) => !/^data:image\/(jpeg|png|webp);base64,/.test(x))) return res.status(400).json({ error: 'Formato immagine non supportato' });
+      if (images.some((x) => x.length > 6e6)) return res.status(413).json({ error: 'Foto troppo grande' });
+      if (!images.length && text.length < 3) return res.status(400).json({ error: 'Manca la foto del documento' });
+      if (images.length) {
+        const pages = [];
+        for (let i = 0; i < images.length; i++) {
+          const o = await chat(key, 'vision', OCR_DOC, 'Trascrivi il documento.', images[i], false);
+          if (o.error) return res.status(o.status >= 400 ? o.status : 502).json({ error: o.error });
+          if (!/^NESSUN TESTO/i.test(o.text)) pages.push((images.length > 1 ? '--- PAGINA ' + (i + 1) + ' ---\n' : '') + o.text);
+        }
+        if (!pages.length) return res.status(422).json({ error: 'Non trovo testo leggibile: rifai la foto più vicina e dritta' });
+        ocr = pages.join('\n'); text = (ocr + (text ? '\n' + text : '')).slice(0, 20000);
+      }
+      const j = await chat(key, 'text', VINI, 'VINI IN CANTINA: ' + lista((body.nomi || {}).vini, 400).join('; ') + '\n\nDOCUMENTO\n' + text, null, true);
+      if (j.error) return res.status(j.status >= 400 ? j.status : 502).json({ error: j.error });
+      const d = parseJson(j.text);
+      if (!d || !Array.isArray(d.righe)) return res.status(502).json({ error: 'Non riesco a leggere il documento' });
+      return res.status(200).json({ documento: d, ocr: ocr });
     }
     return res.status(400).json({ error: 'Modo non previsto' });
   } catch (e) {

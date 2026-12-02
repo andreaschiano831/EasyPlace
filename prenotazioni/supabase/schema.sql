@@ -54,6 +54,10 @@ create index if not exists pr_pren_giorno on public.pr_prenotazioni(owner_id, gi
 create index if not exists pr_pren_ospite on public.pr_prenotazioni(ospite_id);
 create index if not exists pr_pren_tavolo on public.pr_prenotazioni(tavolo_id);
 create index if not exists pr_pren_seduta on public.pr_prenotazioni(seduta_id);
+-- v2: conferma del cliente (promemoria del giorno prima), durata prevista, etichette dell'ospite
+alter table public.pr_prenotazioni add column if not exists confermata_il timestamptz;
+alter table public.pr_prenotazioni add column if not exists durata int check (durata is null or durata between 30 and 480);
+alter table public.pr_ospiti add column if not exists tag text[] not null default '{}';
 create index if not exists pr_pren_by on public.pr_prenotazioni(created_by);
 
 alter table public.pr_ospiti enable row level security;
@@ -72,7 +76,7 @@ create policy p_del on public.pr_prenotazioni for delete to authenticated using 
 revoke all on public.pr_ospiti, public.pr_prenotazioni from anon;
 grant select, insert, update, delete on public.pr_ospiti, public.pr_prenotazioni to authenticated;
 
--- tutto quello che serve all'agenda di un periodo
+-- tutto quello che serve all'agenda di un periodo; «liberano» = tra quanto (stima, in minuti) si libera ogni tavolo aperto
 create or replace function public.pr_stato(p_owner uuid, p_dal date, p_al date)
 returns jsonb language sql stable security invoker set search_path = public as $$
   select jsonb_build_object(
@@ -80,8 +84,45 @@ returns jsonb language sql stable security invoker set search_path = public as $
     'ospiti', coalesce((select jsonb_agg(o order by o.nome) from public.pr_ospiti o where o.owner_id = p_owner), '[]'::jsonb),
     'tavoli', coalesce((select jsonb_agg(jsonb_build_object('id', t.id, 'num', t.num, 'posti', t.posti, 'zona_id', t.zona_id) order by t.num) from public.sv_tavoli t where t.owner_id = p_owner), '[]'::jsonb),
     'zone', coalesce((select jsonb_agg(jsonb_build_object('id', z.id, 'nome', z.nome, 'colore', z.colore) order by z.ordine) from public.sv_zone z where z.owner_id = p_owner), '[]'::jsonb),
-    'aperti', coalesce((select jsonb_agg(s.tavolo_id) from public.sv_sedute s where s.owner_id = p_owner and s.stato <> 'chiuso'), '[]'::jsonb)
+    'aperti', coalesce((select jsonb_agg(s.tavolo_id) from public.sv_sedute s where s.owner_id = p_owner and s.stato <> 'chiuso'), '[]'::jsonb),
+    'liberano', coalesce((select jsonb_agg(jsonb_build_object('tavolo_id', s.tavolo_id, 'stato', s.stato, 'coperti', s.coperti,
+        'minuti', case when s.stato = 'conto' then 8 when u.n = 0 then 75 else least(120, 12 + 18 * u.da_fare) end))
+      from public.sv_sedute s
+      cross join lateral (select count(*) n, count(*) filter (where not fatto) da_fare from (select bool_and(r.stato = 'servito') fatto from public.sv_righe r where r.seduta_id = s.id and r.portata > 0 group by r.portata) x) u
+      where s.owner_id = p_owner and s.stato <> 'chiuso'), '[]'::jsonb),
+    'impostazioni', coalesce((select m.settings from public.sala_moduli m where m.owner_id = p_owner and m.module_id = 'prenotazioni'), '{}'::jsonb)
   );
+$$;
+
+-- la storia di un ospite: prenotazioni, affidabilità, cosa prende di solito, il tavolo preferito
+create or replace function public.pr_ospite_storia(p_ospite uuid)
+returns jsonb language sql stable security invoker set search_path = public as $$
+  select jsonb_build_object(
+    'prenotazioni', coalesce((select jsonb_agg(x) from (select jsonb_build_object('id', p.id, 'giorno', p.giorno, 'ora', p.ora, 'coperti', p.coperti, 'stato', p.stato, 'occasione', p.occasione, 'tavolo', t.num, 'totale', s.totale) x
+        from public.pr_prenotazioni p left join public.sv_tavoli t on t.id = p.tavolo_id left join public.sv_sedute s on s.id = p.seduta_id
+       where p.ospite_id = p_ospite order by p.giorno desc, p.ora desc limit 30) q), '[]'::jsonb),
+    'no_show', (select count(*) from public.pr_prenotazioni where ospite_id = p_ospite and stato = 'no_show'),
+    'cancellate', (select count(*) from public.pr_prenotazioni where ospite_id = p_ospite and stato = 'cancellata'),
+    'arrivate', (select count(*) from public.pr_prenotazioni where ospite_id = p_ospite and stato = 'arrivata'),
+    'piatti', coalesce((select jsonb_agg(x) from (select jsonb_build_object('nome', r.nome, 'qta', sum(r.qta)) x
+        from public.sv_righe r join public.pr_prenotazioni p on p.seduta_id = r.seduta_id where p.ospite_id = p_ospite and r.portata > 0
+       group by r.nome order by sum(r.qta) desc, r.nome limit 8) q), '[]'::jsonb),
+    'bevande', coalesce((select jsonb_agg(x) from (select jsonb_build_object('nome', r.nome, 'qta', sum(r.qta)) x
+        from public.sv_righe r join public.pr_prenotazioni p on p.seduta_id = r.seduta_id where p.ospite_id = p_ospite and r.portata = 0
+       group by r.nome order by sum(r.qta) desc, r.nome limit 5) q), '[]'::jsonb),
+    'tavolo', (select t.num from public.pr_prenotazioni p join public.sv_tavoli t on t.id = p.tavolo_id where p.ospite_id = p_ospite and p.stato = 'arrivata' group by t.num order by count(*) desc, max(p.giorno) desc limit 1)
+  );
+$$;
+
+-- cerca ovunque: nome o telefono, anche nei giorni passati
+create or replace function public.pr_cerca(p_owner uuid, p_q text)
+returns jsonb language sql stable security invoker set search_path = public as $$
+  select coalesce(jsonb_agg(x), '[]'::jsonb) from (
+    select to_jsonb(p) x from public.pr_prenotazioni p
+     where p.owner_id = p_owner and length(trim(coalesce(p_q, ''))) >= 2
+       and (p.nome ilike '%' || replace(replace(trim(p_q), '%', ''), '_', '') || '%'
+            or (length(regexp_replace(p_q, '\D', '', 'g')) >= 4 and regexp_replace(coalesce(p.telefono, ''), '\D', '', 'g') like '%' || regexp_replace(p_q, '\D', '', 'g') || '%'))
+     order by abs(p.giorno - current_date), p.ora limit 40) q;
 $$;
 
 -- gli ospiti arrivano: si apre il tavolo nel Servizio (quello assegnato o quello scelto adesso)
@@ -98,8 +139,8 @@ begin
   update public.pr_prenotazioni set stato = 'arrivata', arrivata_il = now(), seduta_id = s.id, tavolo_id = s.tavolo_id where id = p.id;
   return jsonb_build_object('seduta', to_jsonb(s), 'tavolo', s.tavolo_num);
 end $$;
-revoke all on function public.pr_stato(uuid, date, date), public.pr_arrivo(uuid, uuid) from public;
-grant execute on function public.pr_stato(uuid, date, date), public.pr_arrivo(uuid, uuid) to authenticated;
+revoke all on function public.pr_stato(uuid, date, date), public.pr_arrivo(uuid, uuid), public.pr_ospite_storia(uuid), public.pr_cerca(uuid, text) from public;
+grant execute on function public.pr_stato(uuid, date, date), public.pr_arrivo(uuid, uuid), public.pr_ospite_storia(uuid), public.pr_cerca(uuid, text) to authenticated;
 
 -- il tavolo si chiude: la scheda ospite conta la visita e la spesa
 create or replace function public.pr_visita() returns trigger language plpgsql security definer set search_path = public as $$
@@ -149,6 +190,6 @@ do $$ declare t text; begin
   end if;
 end $$;
 
-insert into public.sala_schema(file, versione) values ('prenotazioni', 1) on conflict (file) do update set versione = excluded.versione, at = now();
+insert into public.sala_schema(file, versione) values ('prenotazioni', 2) on conflict (file) do update set versione = excluded.versione, at = now();
 notify pgrst, 'reload schema';
 -- ═══ Fine: se vedi questa riga hai copiato tutto ═══
