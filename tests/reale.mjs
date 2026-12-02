@@ -52,7 +52,7 @@ async function contesto(id, email, nome, opt = {}) {
   return { ctx, pg, errs };
 }
 const shot = async (pg, n, full) => { if (SHOTS) await pg.screenshot({ path: join(SHOTS, n + '.png'), fullPage: !!full }); };
-async function step(name, fn) { const n0 = srv.log.length; try { await fn(); const bad = srv.log.slice(n0).filter((l) => / [45]\d\d /.test(l) && !/409|Chiave non valida/.test(l));   // chiavi sbagliate e revocate: respinte apposta if (bad.length) ko(name + ' — richieste rifiutate: ' + bad.slice(0, 3).join(' | ')); else ok(name); } catch (e) { ko(name + ': ' + String(e.message || e).split('\n')[0]); if (SHOTS && globalThis.ULTIMA) await globalThis.ULTIMA.screenshot({ path: join(SHOTS, 'errore-' + fails + '.png') }).catch(() => {}); } }
+async function step(name, fn) { const n0 = srv.log.length; try { await fn(); const bad = srv.log.slice(n0).filter((l) => / [45]\d\d /.test(l) && !/409|Chiave non valida/.test(l)); /* chiavi sbagliate e revocate: respinte apposta */ if (bad.length) ko(name + ' — richieste rifiutate: ' + bad.slice(0, 3).join(' | ')); else ok(name); } catch (e) { ko(name + ': ' + String(e.message || e).split('\n')[0]); if (SHOTS && globalThis.ULTIMA) await globalThis.ULTIMA.screenshot({ path: join(SHOTS, 'errore-' + fails + '.png') }).catch(() => {}); } }
 
 console.log('Titolare');
 const A = await contesto(CAPO, 'capo@x.it', 'Andrea Schiano');
@@ -217,6 +217,48 @@ await step('Giornata: la chiusura nell’app coincide con il database', async ()
   if (!t.includes('€ ' + inc.toLocaleString('it-IT'))) throw new Error('incasso ' + inc + ' non mostrato: ' + t.slice(0, 200));
   if (!/Linguine alle vongole/.test(t) || !/Taurasi Radici/.test(t)) throw new Error('venduto');
   if (!/ancora aperti/.test(t)) throw new Error('tavoli ancora aperti');
+});
+await step('Servizio v2: comanda per posto, tavoli uniti, conto con sconto e mancia', async () => {
+  const lib = await db("select t.id, t.num from sv_tavoli t join sv_zone z on z.id=t.zona_id where z.ordine = (select min(ordine) from sv_zone where owner_id=t.owner_id) and not t.da_riapparecchiare and not exists (select 1 from sv_sedute s where s.tavolo_id=t.id and s.stato<>'chiuso') and not exists (select 1 from pr_prenotazioni p where p.tavolo_id=t.id and p.giorno=public.sala_oggi() and p.stato='confermata') order by t.num limit 2");
+  if (lib.length < 2) throw new Error('servono due tavoli liberi');
+  const [X, Y] = lib;
+  await A.pg.vai('/servizio/');
+  await A.pg.click('.sp-t[data-t="' + X.id + '"]'); await A.pg.waitForTimeout(500); await A.pg.click('#oOk'); await A.pg.waitForTimeout(1200);
+  await A.pg.click('#pPo [data-v="1"]'); await A.pg.click('.sp-it:has-text("Risotto")');
+  await A.pg.click('#pPo [data-v="2"]'); await A.pg.click('.sp-it:has-text("Linguine")');
+  await A.pg.click('#bSend'); await A.pg.waitForTimeout(1500);
+  const pos = (await db("select r.posto from sv_righe r join sv_sedute s on s.id=r.seduta_id where s.tavolo_id=$1 and s.stato<>'chiuso' order by r.posto", [X.id])).map((x) => x.posto).join(',');
+  if (pos !== '1,2') throw new Error('posti: ' + pos);
+  await A.pg.keyboard.press('Escape'); await A.pg.waitForTimeout(400);
+  await A.pg.click('.sp-t[data-t="' + Y.id + '"]'); await A.pg.waitForTimeout(500); await A.pg.click('#oOk'); await A.pg.waitForTimeout(1200);
+  await A.pg.keyboard.press('Escape'); await A.pg.waitForTimeout(400);
+  await A.pg.click('.sp-t[data-t="' + X.id + '"]'); await A.pg.waitForTimeout(600);
+  await A.pg.click('#more'); await A.pg.waitForTimeout(300); await A.pg.click('#aUn'); await A.pg.waitForTimeout(300);
+  await A.pg.click('[data-un="' + Y.id + '"]'); await A.pg.waitForTimeout(1500);
+  const sx = (await db("select id, coperti from sv_sedute where tavolo_id=$1 and stato<>'chiuso'", [X.id]))[0], sy = await db("select 1 from sv_sedute where tavolo_id=$1 and stato<>'chiuso'", [Y.id]);
+  if (!sx || sy.length) throw new Error('unisci: ' + JSON.stringify([sx, sy.length]));
+  await A.pg.click('#conto'); await A.pg.waitForTimeout(1200); await A.pg.click('#chiudi'); await A.pg.waitForTimeout(400);
+  await A.pg.click('#cSc [data-v="10"]'); await A.pg.fill('#cM', '5'); await A.pg.click('#cOk'); await A.pg.waitForTimeout(1500);
+  const c = (await db('select stato, totale, sconto, mancia from sv_sedute where id=$1', [sx.id]))[0];
+  if (c.stato !== 'chiuso' || +c.mancia !== 5 || !(+c.sconto > 0) || Math.abs(+c.totale + +c.sconto - 50) > .01) throw new Error('pagato: ' + JSON.stringify(c));
+});
+await step('Foglio di recap sul database vero: applicato e annullato', async () => {
+  const pr = (await db("select id, nome from pr_prenotazioni where giorno=public.sala_oggi() and stato='confermata' and seduta_id is null order by ora limit 1"))[0];
+  const dot = (await db('select id, nome, quantita from br_dotazione order by nome limit 1'))[0];
+  const v0 = (await db("select id, bottiglie from ca_vini where nome ilike 'Falanghina%' limit 1"))[0];
+  await A.ctx.route('**/api/assist', (r) => r.fulfill({ contentType: 'application/json', body: JSON.stringify({ recap: { cassa: { incasso: 2100, coperti: 44 }, vini: [{ nome: 'Falanghina', bottiglie: 1, calici: 0 }], no_show: [pr.nome], rotture: [{ nome: dot.nome, qta: 1 }], prenotazioni: [], esauriti: [], venduto: [], note: [] }, ocr: 'INCASSO 2100' }) }));
+  await A.pg.vai('/servizio/#giornata', 2000);
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=', 'base64');
+  await A.pg.setInputFiles('#rcFile', [{ name: 'foglio.png', mimeType: 'image/png', buffer: png }]);
+  await A.pg.waitForSelector('text=Controlla e conferma', { timeout: 10000 });
+  await A.pg.click('#rcOk'); await A.pg.waitForTimeout(2000);
+  const rc = (await db('select id, annullato_il, jsonb_array_length(effetti) n from sala_recap order by created_at desc limit 1'))[0];
+  const st = (await db('select stato from pr_prenotazioni where id=$1', [pr.id]))[0].stato, q = (await db('select quantita from br_dotazione where id=$1', [dot.id]))[0].quantita, v1 = (await db('select bottiglie from ca_vini where id=$1', [v0.id]))[0].bottiglie;
+  if (!rc || rc.n !== 3 || st !== 'no_show' || q !== dot.quantita - 1 || v1 !== v0.bottiglie - 1) throw new Error('applicato: ' + JSON.stringify({ rc, st, q, v1 }));
+  if (!/Dal foglio/.test(await A.pg.textContent('#main'))) throw new Error('cassa del foglio non mostrata');
+  await A.pg.click('[data-rcu]'); await A.pg.waitForTimeout(1500);
+  const st2 = (await db('select stato from pr_prenotazioni where id=$1', [pr.id]))[0].stato, v2 = (await db('select bottiglie from ca_vini where id=$1', [v0.id]))[0].bottiglie;
+  if (st2 !== 'confermata' || v2 !== v0.bottiglie || !(await db('select annullato_il from sala_recap where id=$1', [rc.id]))[0].annullato_il) throw new Error('annullato: ' + JSON.stringify({ st2, v2 }));
 });
 await step('Collegamento con la cucina: indirizzo creato nell’app, /api/riepilogo risponde', async () => {
   await A.pg.vai('/#sala');

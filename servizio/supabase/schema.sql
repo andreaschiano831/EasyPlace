@@ -110,6 +110,11 @@ create index if not exists sv_righe_owner on public.sv_righe(owner_id);
 create index if not exists sv_righe_carta on public.sv_righe(carta_id);
 create index if not exists sv_righe_by on public.sv_righe(created_by);
 
+-- v2: il posto al tavolo di ogni piatto (1, 2, 3… in senso orario dal capotavola), sconto e mancia alla chiusura
+alter table public.sv_righe  add column if not exists posto smallint check (posto is null or posto between 1 and 60);
+alter table public.sv_sedute add column if not exists sconto numeric(10,2) check (sconto is null or sconto >= 0);
+alter table public.sv_sedute add column if not exists mancia numeric(10,2) check (mancia is null or mancia >= 0);
+
 -- ─── SICUREZZA ─────────────────────────────────────────────────────
 alter table public.sv_zone   enable row level security;
 alter table public.sv_tavoli enable row level security;
@@ -171,6 +176,12 @@ returns jsonb language sql stable security invoker set search_path = public as $
     'righe',  coalesce((select jsonb_agg(r order by r.portata, r.created_at) from public.sv_righe r join public.sv_sedute s on s.id = r.seduta_id where r.owner_id = p_owner and s.stato <> 'chiuso'), '[]'::jsonb),
     'oggi',   (select jsonb_build_object('tavoli', count(*), 'coperti', coalesce(sum(coperti), 0), 'incasso', coalesce(sum(totale), 0))
                  from public.sv_sedute where owner_id = p_owner and stato = 'chiuso' and chiusa_il >= date_trunc('day', now()))
+              -- il ritmo della sala: minuti medi tra una uscita e la successiva, sui tavoli di oggi
+              || jsonb_build_object('tra_uscite', (
+                 with u as (select r.seduta_id, r.portata, min(r.marcia_il) m from public.sv_righe r join public.sv_sedute s on s.id = r.seduta_id
+                             where r.owner_id = p_owner and s.aperta_il >= now() - interval '14 hours' and r.portata > 0 and r.marcia_il is not null group by 1, 2),
+                      d as (select extract(epoch from (m - lag(m) over (partition by seduta_id order by portata))) / 60 x from u)
+                 select round(avg(x)) from d where x > 1 and x < 120))
   );
 $$;
 revoke all on function public.sv_stato(uuid) from public;
@@ -296,6 +307,67 @@ end $$;
 revoke all on function public.sv_apri(uuid, int, text, text, text[]), public.sv_marcia(uuid, int), public.sv_servito(uuid, int), public.sv_conto(uuid, boolean, numeric), public.sv_riapri(uuid), public.sv_sposta(uuid, uuid), public.sv_riapparecchia(uuid, boolean), public.sv_posiziona(uuid, jsonb) from public;
 grant execute on function public.sv_apri(uuid, int, text, text, text[]), public.sv_marcia(uuid, int), public.sv_servito(uuid, int), public.sv_conto(uuid, boolean, numeric), public.sv_riapri(uuid), public.sv_sposta(uuid, uuid), public.sv_riapparecchia(uuid, boolean), public.sv_posiziona(uuid, jsonb) to authenticated;
 
+-- ─── v2: UNIRE TAVOLI, SPOSTARE PIATTI, PAGARE CON SCONTO E MANCIA ──
+-- unisce il tavolo p_da nel tavolo p_a: comande, coperti, allergie e nomi passano su p_a; p_da si libera (da riapparecchiare)
+create or replace function public.sv_unisci(p_da uuid, p_a uuid)
+returns public.sv_sedute language plpgsql security definer set search_path = public as $$
+declare da public.sv_sedute; a public.sv_sedute;
+begin
+  if p_da = p_a then raise exception 'Scegli un altro tavolo'; end if;
+  select * into a from public.sv_sedute where id = p_a for update;
+  select * into da from public.sv_sedute where id = p_da for update;
+  if a.id is null or da.id is null or a.owner_id <> da.owner_id or not public.wl_can_read(a.owner_id) then raise exception 'Tavolo non trovato'; end if;
+  if a.stato = 'chiuso' or da.stato = 'chiuso' then raise exception 'Uno dei due tavoli è già chiuso'; end if;
+  update public.sv_righe set seduta_id = a.id where seduta_id = da.id;
+  if to_regclass('public.pr_prenotazioni') is not null then
+    execute 'update public.pr_prenotazioni set seduta_id = $1 where seduta_id = $2' using a.id, da.id;
+  end if;
+  update public.sv_sedute set coperti = least(200, a.coperti + da.coperti),
+         nome = case when a.nome is null then da.nome when da.nome is null or da.nome = a.nome then a.nome else a.nome || ' + ' || da.nome end,
+         allergie = (select coalesce(array_agg(distinct x), '{}') from unnest(a.allergie || da.allergie) x),
+         note = nullif(concat_ws(' · ', a.note, da.note, 'unito con il ' || coalesce(da.tavolo_num, '?')), ''),
+         stato = 'seduto', conto_il = null, portata_marcia = greatest(a.portata_marcia, da.portata_marcia),
+         aperta_il = least(a.aperta_il, da.aperta_il)
+   where id = a.id returning * into a;
+  delete from public.sv_sedute where id = da.id;
+  update public.sv_tavoli set da_riapparecchiare = true where id = da.tavolo_id;
+  if to_regprocedure('public.sala_evento(uuid,text,text,text,text,text,text,uuid,jsonb)') is not null then
+    perform public.sala_evento(a.owner_id, 'servizio', 'unito', 'info', 'Tavoli ' || coalesce(a.tavolo_num, '?') || ' e ' || coalesce(da.tavolo_num, '?') || ' uniti', a.coperti || ' coperti', a.tavolo_num, a.id, '{}'::jsonb);
+  end if;
+  return a;
+end $$;
+
+-- sposta alcuni piatti su un altro tavolo aperto (es. chi cambia tavolo a metà cena, un piatto battuto sul tavolo sbagliato)
+create or replace function public.sv_sposta_righe(p_righe uuid[], p_seduta uuid)
+returns int language plpgsql security definer set search_path = public as $$
+declare a public.sv_sedute; n int;
+begin
+  select * into a from public.sv_sedute where id = p_seduta for update;
+  if a.id is null or not public.wl_can_read(a.owner_id) then raise exception 'Tavolo non trovato'; end if;
+  if a.stato = 'chiuso' then raise exception 'Il tavolo è già chiuso'; end if;
+  update public.sv_righe r set seduta_id = a.id, posto = null
+    from public.sv_sedute s
+   where r.id = any(coalesce(p_righe, '{}')) and s.id = r.seduta_id and s.owner_id = a.owner_id and s.stato <> 'chiuso' and r.seduta_id <> a.id;
+  get diagnostics n = row_count;
+  return n;
+end $$;
+
+-- chiude il tavolo con l'incassato, lo sconto e la mancia (la mancia non entra nell'incasso)
+create or replace function public.sv_paga(p_seduta uuid, p_totale numeric default null, p_sconto numeric default null, p_mancia numeric default null)
+returns public.sv_sedute language plpgsql security definer set search_path = public as $$
+declare s public.sv_sedute;
+begin
+  select * into s from public.sv_sedute where id = p_seduta;
+  if s.id is null or not public.wl_can_read(s.owner_id) then raise exception 'Tavolo non trovato'; end if;
+  if s.stato <> 'chiuso' then
+    update public.sv_sedute set sconto = nullif(round(coalesce(p_sconto, 0), 2), 0), mancia = nullif(round(coalesce(p_mancia, 0), 2), 0) where id = s.id;
+  end if;
+  return public.sv_conto(p_seduta, true, p_totale);
+end $$;
+
+revoke all on function public.sv_unisci(uuid, uuid), public.sv_sposta_righe(uuid[], uuid), public.sv_paga(uuid, numeric, numeric, numeric) from public;
+grant execute on function public.sv_unisci(uuid, uuid), public.sv_sposta_righe(uuid[], uuid), public.sv_paga(uuid, numeric, numeric, numeric) to authenticated;
+
 -- ─── SALA DEMO ─────────────────────────────────────────────────────
 create or replace function public.sala_demo_stato(p_owner uuid)
 returns jsonb language sql stable security definer set search_path = public as $$
@@ -410,6 +482,6 @@ do $$ declare t text; begin
   end if;
 end $$;
 
-insert into public.sala_schema(file, versione) values ('servizio', 1) on conflict (file) do update set versione = excluded.versione, at = now();
+insert into public.sala_schema(file, versione) values ('servizio', 2) on conflict (file) do update set versione = excluded.versione, at = now();
 notify pgrst, 'reload schema';
 -- ═══ Fine: se vedi questa riga hai copiato tutto ═══

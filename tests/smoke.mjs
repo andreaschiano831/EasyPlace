@@ -28,6 +28,7 @@ async function page(path, opt = {}) {
   pg.on('dialog', (d) => d.accept());
   await pg.route('**/*', async (r) => {
     const u = r.request().url();
+    if (u.includes('/api/assist') && opt.recap) { await new Promise((ok) => setTimeout(ok, 400)); return r.fulfill({ contentType: 'application/json', body: JSON.stringify(opt.recap) }); }
     if (u.includes('/api/')) return r.fulfill({ contentType: 'application/json', body: '{}' });
     if (u.endsWith('/config.js')) return r.fulfill({ contentType: 'application/javascript', body: '' });
     if (u.includes('supabase-js')) return r.fulfill({ contentType: 'application/javascript', body: MOCK });
@@ -108,6 +109,89 @@ await step('Servizio completo: apri, comanda, marcia, servita, conto, chiudi', a
   if (!/€ 80/.test(await pg.textContent('.sp-hero'))) throw new Error('incasso: ' + await pg.textContent('.sp-hero'));
   if (errs.length) throw new Error(errs[0]);
   await ctx.close(); ok('Apertura con allergie, comanda e marcia, servita, 2ª, conto, chiusura con sconto');
+});
+
+await step('Servizio v2: prossima mossa, posti, note veloci, abbinamenti, ticket, unisci, sposta piatti, conto diviso', async () => {
+  const { pg, errs, ctx } = await page('/servizio/', { seed: 1, init: 'window.__RITMO=15' });
+  const mv = await pg.textContent('.sp-mosse');
+  if (!/Porta il conto al D5/.test(mv)) throw new Error('prossima mossa: ' + mv);
+  if (await pg.$$eval('.sp-t .sp-dots', (x) => x.length) < 2) throw new Error('pallini delle uscite');
+  if (!/una uscita ogni 15/.test(await pg.textContent('.sp-hero'))) throw new Error('ritmo nel riquadro');
+  await shot(pg, '20-mossa');
+  await pg.click('.sp-zones .chip:has-text("Terrazza")'); await pg.waitForTimeout(300);
+  await pg.click('.sp-t:has-text("D12")'); await pg.waitForTimeout(400);
+  await pg.click('#addC'); await pg.waitForTimeout(400);
+  if (!(await pg.$('.sp-top8 [data-tp]'))) throw new Error('i più presi');
+  await pg.click('#pPo [data-v="1"]'); await pg.click('.sp-it:has-text("Risotto al limone")');
+  await pg.click('#pPo [data-v="2"]'); await pg.click('.sp-it:has-text("Linguine alle vongole")');
+  await pg.click('#pPo [data-v="0"]'); await pg.click('.sp-it:has-text("Acqua minerale")');
+  const abb = await pg.textContent('#pW');
+  if (!/Con questi piatti/i.test(abb)) throw new Error('abbinamenti: ' + abb);
+  await pg.click('#pW [data-w]');
+  await pg.click('.sp-bk [data-o="0"]'); await pg.click('#bNp [data-nt="senza glutine"]');
+  if ((await pg.inputValue('#bN')) !== 'senza glutine') throw new Error('nota veloce');
+  await pg.click('.sp-bk:has-text("Acqua") [data-x]');
+  await shot(pg, '21-comanda-posti');
+  await pg.click('#bSend'); await pg.waitForTimeout(700);
+  const rows = await pg.evaluate(() => JSON.parse(sessionStorage.getItem('__mockdb')).sv_righe.filter((r) => /Risotto|Linguine|Acqua/.test(r.nome) && !r.demo));
+  const ris = rows.find((r) => /Risotto/.test(r.nome)), lin = rows.find((r) => /Linguine/.test(r.nome)), acq = rows.find((r) => /Acqua/.test(r.nome));
+  if (!ris || ris.posto !== 1 || ris.note !== 'senza glutine' || lin.posto !== 2 || acq.posto || acq.qta !== 2) throw new Error('righe: ' + JSON.stringify(rows));
+  if (!/P1/.test(await pg.textContent('#sheet'))) throw new Error('posto nel foglio del tavolo');
+  await pg.click('[data-tk="2"]'); await pg.waitForTimeout(300);
+  const tk = await pg.textContent('.sp-ticket');
+  if (!/TAVOLO D12/.test(tk) || !/Linguine/.test(tk) || !/\[P2\]/.test(tk)) throw new Error('ticket: ' + tk);
+  await shot(pg, '22-ticket');
+  await pg.keyboard.press('Escape'); await pg.waitForTimeout(300);
+  await pg.click('.sp-zones .chip:has-text("Sala")'); await pg.waitForTimeout(300);
+  await pg.click('.sp-t:has-text("D1")'); await pg.waitForTimeout(400);
+  await pg.click('#more'); await pg.waitForTimeout(300); await pg.click('#aUn'); await pg.waitForTimeout(300);
+  await pg.click('[data-un]:has-text("D6")'); await pg.waitForTimeout(800);
+  let db = await pg.evaluate(() => JSON.parse(sessionStorage.getItem('__mockdb')));
+  const d1 = db.sv_sedute.find((x) => x.tavolo_num === 'D1' && x.stato !== 'chiuso');
+  if (!d1 || d1.coperti !== 5 || db.sv_sedute.some((x) => x.tavolo_num === 'D6' && x.stato !== 'chiuso')) throw new Error('unisci: ' + JSON.stringify(d1));
+  await pg.click('#more'); await pg.waitForTimeout(300); await pg.click('#aSr'); await pg.waitForTimeout(300);
+  await pg.click('.sp-selr label:first-child input'); await pg.click('[data-sp]:has-text("D3")'); await pg.waitForTimeout(800);
+  db = await pg.evaluate(() => JSON.parse(sessionStorage.getItem('__mockdb')));
+  if (db.sv_righe.filter((r) => r.seduta_id === d1.id).length !== 1) throw new Error('sposta piatti: ' + db.sv_righe.filter((r) => r.seduta_id === d1.id).length);
+  await pg.click('#conto'); await pg.waitForTimeout(500); await pg.click('#chiudi'); await pg.waitForTimeout(300);
+  await pg.click('#cSc [data-v="10"]'); await pg.click('#cDv [data-v="romana"]'); await pg.waitForTimeout(200);
+  if (!(await pg.$('.sp-quota b'))) throw new Error('alla romana');
+  await pg.fill('#cM', '10');
+  await shot(pg, '23-conto-diviso');
+  await pg.click('#cOk'); await pg.waitForTimeout(700);
+  const paga = await pg.evaluate(() => window.__PAGA);
+  if (!paga || paga.p_mancia !== 10 || !(paga.p_sconto > 0)) throw new Error('pagato: ' + JSON.stringify(paga));
+  if (errs.length) throw new Error(errs[0]);
+  await ctx.close(); ok('Prossima mossa, ritmo e pallini; comanda per posto con nota veloce, ×coperti e vino abbinato; ticket; tavoli uniti e piatti spostati; conto con sconto, alla romana e mancia');
+});
+
+await step('Foglio di recap: foto, controllo, applica, annulla', async () => {
+  const FIX = { recap: { cassa: { incasso: 1830, coperti: 41, pos: 1200, contanti: 630 }, venduto: [{ nome: 'Linguine alle vongole', qta: 12 }], vini: [{ nome: 'Falanghina', bottiglie: 2, calici: 3 }],
+    no_show: ['Greco'], prenotazioni: [{ nome: 'Verdi', giorno: '', ora: '21:00', coperti: 4, telefono: '333 1234567' }], rotture: [{ nome: 'Calici acqua', qta: 2 }], esauriti: ['Delizia al limone'], note: ['Tavolo 4: complimenti per il pescato'] }, ocr: 'INCASSO 1.830 · COPERTI 41 · ...' };
+  const { pg, errs, ctx } = await page('/servizio/#giornata', { seed: 1, recap: FIX, wait: 1500, init: 'window.print = function () { window.__PRINT = (window.__PRINT || 0) + 1; }' });
+  if (!/Foglio di recap/.test(await pg.textContent('#main'))) throw new Error('manca il riquadro del recap');
+  await pg.click('#rcVuoto'); await pg.waitForTimeout(200);
+  if (!(await pg.$('#stampa .rf')) || !(await pg.evaluate(() => window.__PRINT))) throw new Error('foglio vuoto da stampare');
+  await pg.evaluate(() => document.body.classList.remove('stampa-on'));
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=', 'base64');
+  await pg.setInputFiles('#rcFile', [{ name: 'foglio.png', mimeType: 'image/png', buffer: png }, { name: 'z.png', mimeType: 'image/png', buffer: png }]);
+  await pg.waitForSelector('text=Controlla e conferma', { timeout: 8000 });
+  const sel = await pg.$$eval('.sp-rc-r select', (x) => x.map((s) => s.value));
+  if (sel.length !== 4 || sel.some((v) => !v)) throw new Error('abbinamenti del recap: ' + JSON.stringify(sel));
+  await shot(pg, '24-recap', false);
+  await pg.click('#rcOk'); await pg.waitForTimeout(1200);
+  const rc = await pg.evaluate(() => window.__RECAP);
+  const d = rc && rc.p_dati;
+  if (!d || d.cassa.incasso !== 1830 || d.vini.length !== 1 || d.vini[0].calici !== 3 || d.no_show.length !== 1 || d.rotture.length !== 1 || d.esauriti.length !== 1 || d.prenotazioni.length !== 1 || !/^rc-/.test(rc.p_chiave)) throw new Error('recap inviato: ' + JSON.stringify(rc));
+  const db = await pg.evaluate(() => JSON.parse(sessionStorage.getItem('__mockdb')));
+  if (db.pr_prenotazioni.find((p) => p.nome === 'Greco').stato !== 'no_show') throw new Error('no show non segnato');
+  const t = await pg.textContent('#main');
+  if (!/Dal foglio/.test(t) || !/1\.?830/.test(t)) throw new Error('giornata dopo il recap: ' + t.slice(0, 300));
+  await shot(pg, '25-giornata-recap', true);
+  await pg.click('[data-rcu]'); await pg.waitForTimeout(900);
+  if (await pg.$('[data-rcu]')) throw new Error('recap non annullato');
+  if (errs.length) throw new Error(errs[0]);
+  await ctx.close(); ok('Recap: foglio vuoto da stampare, due foto lette, voci abbinate a cantina, prenotazioni, dotazione e carta; applicato una volta, annullabile');
 });
 
 await step('Comande in ordine di urgenza e marcia dalla lista', async () => {
@@ -344,6 +428,28 @@ await step('Avvisi in tempo reale, diario, salute del database', async () => {
   await shot(h.pg, '18-home-diario', true);
   if (h.errs.length) throw new Error(h.errs[0]);
   await h.ctx.close(); ok('Avviso «conto» con tocco alle comande, diario nella home, database da aggiornare segnalato');
+});
+
+await step('Home cruscotto: riquadri, prossimi arrivi con VIP, allergie, tasti rapidi', async () => {
+  const { pg, errs, ctx } = await page('/', { seed: 1, wait: 1600 });
+  const t = await pg.textContent('#main');
+  for (const w of ['Prossimi arrivi', 'Laura Conti', 'VIP', 'Allergie questa sera', 'Greco', 'LIVE', 'Seduti']) if (!t.includes(w)) throw new Error('manca «' + w + '»: ' + t.slice(0, 300));
+  const n = await pg.$$eval('#cruscotto .kpi', (x) => x.length), q = await pg.$$eval('.dash-quick a', (x) => x.map((a) => a.textContent));
+  if (n < 6 || q.length !== 4) throw new Error('riquadri ' + n + ', tasti ' + q);
+  const sed = await pg.textContent('.kpi.k-verde b'); if (sed.trim() !== '17') throw new Error('seduti ' + sed);
+  await shot(pg, '01b-home-cruscotto', true);
+  await pg.click('.dash-quick a:first-child'); await pg.waitForTimeout(1500);
+  if (!/prenotazioni/.test(pg.url()) || !(await pg.$('#sheet .sh'))) throw new Error('+ Prenotazione non apre la scheda: ' + pg.url());
+  if (errs.length) throw new Error(errs[0]);
+  await ctx.close();
+  const tb = await page('/', { seed: 1, tablet: true, wait: 1600 });
+  await shot(tb.pg, '01c-home-tablet', true);
+  const w = await page('/prenotazioni/#walkin', { seed: 1, tablet: true, wait: 1600 });
+  if (!/attesa/.test(w.pg.url()) || !(await w.pg.$('#sheet .sh'))) throw new Error('walk-in non aperto: ' + w.pg.url());
+  const lft = await w.pg.$eval('.tabbar', (e) => e.getBoundingClientRect().left); if (lft > 40) throw new Error('barra non di lato sul tablet: ' + lft);
+  await shot(w.pg, '01d-walkin-tablet');
+  if (tb.errs.length || w.errs.length) throw new Error(tb.errs[0] || w.errs[0]);
+  await tb.ctx.close(); await w.ctx.close(); ok('Cruscotto con numeri della serata, arrivi VIP, allergie; tasti rapidi aprono la scheda giusta; barra di lato sul tablet');
 });
 
 await step('Giornata: chiusura, condivisione e CSV; collegamento con la cucina', async () => {

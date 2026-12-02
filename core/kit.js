@@ -209,11 +209,14 @@
       sb = window.supabase.createClient(C.supabaseUrl, C.supabaseAnonKey, { auth: { storageKey: 'wl_auth', flowType: 'pkce', detectSessionInUrl: false, persistSession: true, autoRefreshToken: true } });
       if (window.SPAvvisi) SPAvvisi.attach(sb, S.ws, S.uid);
       var h = (location.hash || '').replace('#', ''); if (cfg.tabs.indexOf(h) > -1) S.tab = h;
+      // azioni dirette dalla home (es. /prenotazioni/#nuova): si eseguono una volta, a dati caricati
+      var act = o.azioni && o.azioni[h] ? o.azioni[h] : null;
+      if (act) { S.tab = act.tab || S.tab; try { history.replaceState(null, '', location.pathname + '#' + S.tab); } catch (e) {} }
       if (cfg.cache && o.restore) { var c = lsGet(cfg.mod + '_cache:' + S.ws); if (c) { o.restore(c); S.loaded = true; } }
       K.render();
       sb.auth.getSession().then(function (r) {
         if (!r || !r.data || !r.data.session) { location.replace('/'); return; }
-        return K.load().then(K.render);
+        return K.load().then(K.render).then(function () { if (act) { var f = act.fn; act = null; setTimeout(f, 60); } });
       }).catch(function (e) { S.notice = K.errText(e); K.render(); });
       var rt = null;
       try {

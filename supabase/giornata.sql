@@ -26,6 +26,13 @@ returns jsonb language sql stable security invoker set search_path = public as $
     'righe',  coalesce((select jsonb_agg(r order by r.portata, r.created_at) from public.sv_righe r join public.sv_sedute s on s.id = r.seduta_id where r.owner_id = p_owner and s.stato <> 'chiuso'), '[]'::jsonb),
     'oggi',   (select jsonb_build_object('tavoli', count(*), 'coperti', coalesce(sum(coperti), 0), 'incasso', coalesce(sum(totale), 0))
                  from public.sv_sedute where owner_id = p_owner and stato = 'chiuso' and chiusa_il >= now() - interval '30 hours' and public.sala_giorno(chiusa_il) = public.sala_oggi())
+              -- il ritmo della sala: minuti medi tra una uscita e la successiva, sui tavoli di oggi
+              || jsonb_build_object('tra_uscite', (
+                 with u as (select r.seduta_id, r.portata, min(r.marcia_il) m from public.sv_righe r join public.sv_sedute s on s.id = r.seduta_id
+                             where r.owner_id = p_owner and s.aperta_il >= now() - interval '30 hours' and public.sala_giorno(s.aperta_il) = public.sala_oggi()
+                               and r.portata > 0 and r.marcia_il is not null group by 1, 2),
+                      d as (select extract(epoch from (m - lag(m) over (partition by seduta_id order by portata))) / 60 x from u)
+                 select round(avg(x)) from d where x > 1 and x < 120))
   );
 $$;
 
@@ -47,13 +54,21 @@ revoke all on function public._sala_sedute(uuid, date) from public, anon, authen
 -- il riepilogo vero e proprio (interno: lo chiamano solo le due funzioni pubbliche qui sotto)
 create or replace function public._sala_chiusura(p_owner uuid, p_giorno date)
 returns jsonb language plpgsql stable security definer set search_path = public as $$
-declare tot jsonb; serv jsonb; ven jsonb; vin jsonb := '[]'::jsonb; pr jsonb := null; aperti jsonb; has_vini boolean;
+declare tot jsonb; serv jsonb; ven jsonb; vin jsonb := '[]'::jsonb; pr jsonb := null; aperti jsonb; has_vini boolean; rc jsonb := null;
 begin
   select jsonb_build_object('tavoli', count(*), 'coperti', coalesce(sum(coperti), 0), 'incasso', coalesce(sum(totale), 0),
            'medio_coperto', case when sum(coperti) > 0 then round(sum(totale) / sum(coperti), 2) end,
            'medio_tavolo', case when count(*) > 0 then round(sum(totale) / count(*), 2) end,
            'minuti_medi', round(avg(extract(epoch from (chiusa_il - aperta_il)) / 60)))
     into tot from public._sala_sedute(p_owner, p_giorno);
+  -- mance e sconti (dalla v2 del Servizio) e il ritmo medio tra le uscite
+  tot := tot || (select jsonb_build_object('mance', coalesce(sum(s.mancia), 0), 'sconti', coalesce(sum(s.sconto), 0))
+                   from public.sv_sedute s join public._sala_sedute(p_owner, p_giorno) x on x.id = s.id)
+             || jsonb_build_object('tra_uscite', (
+                  with u as (select r.seduta_id, r.portata, min(r.marcia_il) m from public.sv_righe r join public._sala_sedute(p_owner, p_giorno) x on x.id = r.seduta_id
+                              where r.portata > 0 and r.marcia_il is not null group by 1, 2),
+                       d as (select extract(epoch from (m - lag(m) over (partition by seduta_id order by portata))) / 60 v from u)
+                  select round(avg(v)) from d where v > 1 and v < 120));
   select coalesce(jsonb_agg(x order by x->>'servizio' desc), '[]'::jsonb) into serv from (
     select jsonb_build_object('servizio', servizio, 'tavoli', count(*), 'coperti', sum(coperti), 'incasso', sum(totale)) x from public._sala_sedute(p_owner, p_giorno) group by servizio) q;
   -- venduto: piatti, bevande e vini dei tavoli chiusi
@@ -77,7 +92,12 @@ begin
       from public.pr_prenotazioni where owner_id = $1 and giorno = $2 $q$ into pr using p_owner, p_giorno;
   end if;
   select jsonb_build_object('tavoli', count(*), 'coperti', coalesce(sum(coperti), 0)) into aperti from public.sv_sedute where owner_id = p_owner and stato <> 'chiuso' and public.sala_giorno(aperta_il) = p_giorno;
-  return jsonb_build_object('giorno', p_giorno, 'totale', tot, 'servizi', serv, 'venduto', ven, 'vini', coalesce(vin, '[]'::jsonb), 'prenotazioni', pr, 'ancora_aperti', aperti,
+  -- il foglio di recap del giorno (supabase/recap.sql), se c'è: cassa e venduto scritti a mano
+  if to_regclass('public.sala_recap') is not null then
+    execute $q$ select jsonb_build_object('cassa', dati->'cassa', 'venduto', coalesce(dati->'venduto', '[]'::jsonb), 'note', dati->'note', 'at', created_at)
+      from public.sala_recap where owner_id = $1 and giorno = $2 and annullato_il is null order by created_at desc limit 1 $q$ into rc using p_owner, p_giorno;
+  end if;
+  return jsonb_build_object('giorno', p_giorno, 'totale', tot, 'servizi', serv, 'venduto', ven, 'vini', coalesce(vin, '[]'::jsonb), 'prenotazioni', pr, 'ancora_aperti', aperti, 'recap', rc,
     'locale', (select brand_name from public.user_settings where user_id = p_owner), 'creato_il', now());
 end $$;
 revoke all on function public._sala_chiusura(uuid, date) from public, anon, authenticated;
@@ -144,6 +164,48 @@ revoke all on function public.sala_chiave_nuova(uuid, text), public.sala_chiavi_
 grant execute on function public.sala_chiave_nuova(uuid, text), public.sala_chiavi_elenco(uuid), public.sala_chiave_revoca(uuid) to authenticated;
 grant execute on function public.sala_chiusura_chiave(text, date) to anon, authenticated;
 
-insert into public.sala_schema(file, versione) values ('giornata', 1) on conflict (file) do update set versione = excluded.versione, at = now();
+-- ─── CRUSCOTTO DELLA HOME ─────────────────────────────────────────
+-- Tutto quello che serve alla home in una chiamata: prenotazioni e arrivi di oggi, VIP, allergie,
+-- sala (tavoli aperti, coperti, conti), incasso, cantina sotto scorta, briefing. Valgono le regole RLS.
+create or replace function public.sala_cruscotto(p_owner uuid)
+returns jsonb language sql stable security invoker set search_path = public as $$
+  with g as (select public.sala_oggi() d, case when extract(hour from now() at time zone 'Europe/Rome') between 5 and 15 then 'pranzo' else 'cena' end serv),
+  pr as (select p.*, (select num from public.sv_tavoli t where t.id = p.tavolo_id) tavolo_num, (select o.visite from public.pr_ospiti o where o.id = p.ospite_id) visite, (select o.preferenze from public.pr_ospiti o where o.id = p.ospite_id) preferenze
+           from public.pr_prenotazioni p, g where p.owner_id = p_owner and p.giorno = g.d),
+  se as (select s.*, (select coalesce(sum(r.qta * coalesce(r.prezzo, 0)), 0) from public.sv_righe r where r.seduta_id = s.id) aperto from public.sv_sedute s where s.owner_id = p_owner and s.stato <> 'chiuso')
+  select jsonb_build_object(
+    'giorno', (select d from g), 'servizio', (select serv from g),
+    'prenotazioni', jsonb_build_object(
+      'totale', (select count(*) from pr where stato in ('confermata','arrivata') and canale is distinct from 'Walk-in'),
+      'coperti', (select coalesce(sum(coperti), 0) from pr where stato in ('confermata','arrivata')),
+      'attesa', (select count(*) from pr where stato = 'attesa'),
+      'arrivate', (select count(*) from pr where stato = 'arrivata'),
+      'vip', (select count(*) from pr where tipo = 'vip' and stato in ('confermata','arrivata')),
+      'no_show', (select count(*) from pr where stato = 'no_show')),
+    'prossimi', coalesce((select jsonb_agg(jsonb_build_object('id', id, 'ora', ora, 'nome', nome, 'coperti', coperti, 'tipo', tipo, 'tavolo', tavolo_num, 'allergie', allergie, 'occasione', occasione, 'note', note, 'visite', visite) order by ora)
+                            from (select * from pr where stato = 'confermata' order by ora limit 8) x), '[]'::jsonb),
+    'allergie', coalesce((select jsonb_agg(x) from (
+        select jsonb_build_object('nome', nome, 'allergie', allergie, 'tavolo', tavolo_num, 'ora', ora, 'seduti', false) x from pr where stato = 'confermata' and array_length(allergie, 1) > 0
+        union all
+        select jsonb_build_object('nome', coalesce(nome, 'Tavolo ' || tavolo_num), 'allergie', allergie, 'tavolo', tavolo_num, 'ora', null, 'seduti', true) from se where array_length(allergie, 1) > 0) q), '[]'::jsonb),
+    'sala', jsonb_build_object(
+      'tavoli', (select count(*) from public.sv_tavoli where owner_id = p_owner),
+      'posti', (select coalesce(sum(posti), 0) from public.sv_tavoli where owner_id = p_owner),
+      'aperti', (select count(*) from se), 'coperti', (select coalesce(sum(coperti), 0) from se),
+      'conti', (select count(*) from se where stato = 'conto'),
+      'da_riapparecchiare', (select count(*) from public.sv_tavoli t where t.owner_id = p_owner and t.da_riapparecchiare and not exists (select 1 from se where se.tavolo_id = t.id)),
+      'aperto', (select coalesce(sum(aperto), 0) from se)),
+    'incasso', (select jsonb_build_object('totale', coalesce(sum(totale), 0), 'coperti', coalesce(sum(coperti), 0), 'tavoli', count(*)) from public.sv_sedute
+                  where owner_id = p_owner and stato = 'chiuso' and chiusa_il >= now() - interval '30 hours' and public.sala_giorno(chiusa_il) = (select d from g)),
+    'cantina', jsonb_build_object('sotto', (select count(*) from public.ca_vini where owner_id = p_owner and minimo is not null and bottiglie <= minimo),
+                                  'finiti', (select count(*) from public.ca_vini where owner_id = p_owner and bottiglie <= 0 and in_carta)),
+    'briefing', (select jsonb_build_object('servizio', b.servizio, 'letto', auth.uid() = any(b.letto_da), 'esauriti', coalesce(array_length(b.esauriti, 1), 0), 'obiettivo', b.obiettivo)
+                   from public.br_briefing b, g where b.owner_id = p_owner and b.giorno = g.d order by (b.servizio = g.serv) desc limit 1)
+  );
+$$;
+revoke all on function public.sala_cruscotto(uuid) from public;
+grant execute on function public.sala_cruscotto(uuid) to authenticated;
+
+insert into public.sala_schema(file, versione) values ('giornata', 3) on conflict (file) do update set versione = excluded.versione, at = now();
 notify pgrst, 'reload schema';
 -- ═══ Fine: se vedi questa riga hai copiato tutto ═══

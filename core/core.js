@@ -296,18 +296,30 @@
     var soon = MODS.filter(function (m) { return m.stato !== 'pronto'; });
     var off = MODS.filter(function (m) { return m.stato === 'pronto' && !modOn(m); });
     var where = isOwner() ? 'nella tua sala' : 'nella brigata di ' + kitName(k);
+    var has = function (id) { return on.some(function (m) { return m.id === id; }); };
+    var I = function (d) { return '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + d + '</svg>'; };
+    // tasti rapidi: le quattro cose che si fanno di più, solo per i moduli accesi
+    var quick = [
+      has('prenotazioni') && ['/prenotazioni/#nuova', I('<path d="M12 5v14M5 12h14"/>'), 'Prenotazione'],
+      has('prenotazioni') && ['/prenotazioni/#walkin', I('<path d="M13 4a1.6 1.6 0 1 0 0 .1M10 21l2-6 3 3v3M8 12l3-3 3 2 3 1M9 9l-2 5"/>'), 'Walk-in'],
+      has('servizio') && ['/servizio/', I('<circle cx="12" cy="12" r="8"/><path d="M12 8v8M8 12h8"/>'), 'Apri tavolo'],
+      has('briefing') && ['/briefing/', I('<path d="M6 3h9l3 3v15H6z"/><path d="M9 11h6M9 15h6"/>'), 'Briefing']
+    ].filter(Boolean);
     el.innerHTML =
-      '<section class="svc"><div><h1>' + greeting() + (firstName() ? ',<br>' + esc(firstName()) : '') + '</h1>' +
-      '<p class="when"><b>' + esc(serviceName()) + '</b>, ' + esc(dateLong()) + '. Sei ' + esc(where) + '.</p></div>' +
-      '<div class="svc-r"><span class="role"><i aria-hidden="true"></i>' + esc(roleLabel(S.role)) + '</span>' +
-      (S.partOk !== false ? '<button type="button" class="part pbtn" id="myPart" style="--pc:' + partColor((S.partite || {})[S.uid]) + '" aria-label="Il mio rango"><i aria-hidden="true"></i><span>Il mio rango</span><b>' + esc((S.partite || {})[S.uid] || 'Scegli') + '</b><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>' : '') + '</div></section>' +
+      '<section class="dash-hd"><div class="dash-hi"><h1>' + greeting() + (firstName() ? ', ' + esc(firstName()) : '') + ' <span class="wave" aria-hidden="true">👋</span></h1>' +
+      '<p class="when">' + esc(dateLong()) + ' · <b>' + esc(serviceName()) + '</b> · ' + esc(where) + '</p></div>' +
+      '<div class="dash-live"><b id="dashClock">' + oraOra() + '</b><span class="live"><i></i>LIVE</span><span class="role"><i aria-hidden="true"></i>' + esc(roleLabel(S.role)) + '</span>' +
+      (S.partOk !== false ? '<button type="button" class="part pbtn" id="myPart" style="--pc:' + partColor((S.partite || {})[S.uid]) + '" aria-label="Il mio rango"><i aria-hidden="true"></i><b>' + esc((S.partite || {})[S.uid] || 'Il mio rango') + '</b><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>' : '') + '</div></section>' +
+      (quick.length ? '<nav class="dash-quick" aria-label="Azioni rapide">' + quick.map(function (x) { return '<a href="' + x[0] + '">' + x[1] + '<span>' + x[2] + '</span></a>'; }).join('') + '</nav>' : '') +
       ((S.partite || {})[S.uid] || S.partOk === false || ['chef_de_rang', 'demi_chef_de_rang', 'commis'].indexOf(S.role) < 0 ? '' : '<div class="notice">Scegli il tuo rango qui sopra: il Servizio ti mostra prima i tuoi tavoli.</div>') +
       (isAdmin() ? '<div id="dbSal"></div>' : '') +
-            (on.length
-        ? '<h2 class="h2">Moduli della sala</h2><div class="stations">' + on.map(function (m, i) {
-            return '<a class="station' + (on.length === 1 || (i === 0 && on.length % 2 === 1) ? ' big' : '') + '" href="' + esc(m.path) + '">' +
+      '<div id="cruscotto" class="kpis sk"><div class="kpi"></div><div class="kpi"></div><div class="kpi"></div><div class="kpi"></div><div class="kpi"></div><div class="kpi"></div></div>' +
+      '<div id="dashMid"></div>' +
+      (on.length
+        ? '<h2 class="h2">Moduli della sala</h2><div class="stations">' + on.map(function (m) {
+            return '<a class="station" data-mod="' + esc(m.id) + '" href="' + esc(m.path) + '">' +
               '<span class="ic">' + m.icona + '</span>' +
-              '<div class="row2"><div><b>' + esc(m.nome) + '</b><p>' + esc(m.desc) + '</p></div><span class="go">Apri ' + esc(m.nome.toLowerCase()) + '</span></div></a>';
+              '<div class="row2"><div><b>' + esc(m.nome) + '</b><p>' + esc(m.desc) + '</p></div><span class="go">Apri</span></div></a>';
           }).join('') + '</div>'
         : '<div class="card empty"><h3>Nessun modulo attivo</h3><p>' + (isAdmin() ? 'Scegli i moduli da usare in questa sala: compariranno qui per tutta la brigata.' : 'L’admin della sala non ha ancora attivato moduli.') + '</p>' +
           (isAdmin() ? '<a class="btn pri" href="#moduli">Scegli i moduli</a>' : '') + '</div>') +
@@ -319,11 +331,56 @@
           }).join('') + '</div>'
         : '') +
       '<div id="diario"></div>';
+    cruscotto(el, has);
     var mp = el.querySelector('#myPart');
     if (mp) mp.onclick = partitaSheet;
     salute(el.querySelector('#dbSal'));
     diario(el.querySelector('#diario'));
   }
+
+  function oraOra() { var d = new Date(); return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); }
+  setInterval(function () { var c = document.getElementById('dashClock'); if (c) c.textContent = oraOra(); }, 15000);
+  // le iniziali colorate degli ospiti, sempre dello stesso colore per lo stesso nome
+  var AVC = ['#7C6EF5', '#4EC97A', '#D4A843', '#4DBBDB', '#F57AB5', '#E07B5C', '#8B78D4', '#5EC490'];
+  function avatar(n) {
+    n = String(n || '?'); var h = 0; for (var i = 0; i < n.length; i++) h = (h * 31 + n.charCodeAt(i)) >>> 0;
+    var w = n.replace(/^(mr\.?|mrs\.?|sig\.?ra?|dott\.?|famiglia)\s+/i, '').split(/[\s&]+/).filter(Boolean);
+    return '<span class="av" style="--avc:' + AVC[h % AVC.length] + '">' + esc(((w[0] || '?')[0] + (w.length > 1 ? w[w.length - 1][0] : '')).toUpperCase()) + '</span>';
+  }
+  function eur0(n) { n = +n || 0; return '€ ' + n.toLocaleString('it-IT', { minimumFractionDigits: 0, maximumFractionDigits: n % 1 ? 2 : 0 }); }
+  // il cruscotto della serata (supabase/giornata.sql: sala_cruscotto): riquadri, prossimi arrivi, allergie
+  function cruscotto(el, has) {
+    var box = el.querySelector('#cruscotto'), mid = el.querySelector('#dashMid'), K = 'sp_crusc:' + S.ws;
+    function paint(d) {
+      if (!box || !box.isConnected || !d) return;
+      var p = d.prenotazioni || {}, sa = d.sala || {}, inc = d.incasso || {}, ca = d.cantina || {}, br = d.briefing;
+      var tiles = [];
+      if (has('prenotazioni')) tiles.push(['viola', 'Prenotazioni', p.totale, p.coperti + ' coperti' + (p.attesa ? ' · ' + p.attesa + ' in attesa' : ''), '/prenotazioni/']);
+      if (has('prenotazioni')) tiles.push(['oro', 'VIP', p.vip, 'questa sera', '/prenotazioni/']);
+      if (has('servizio')) tiles.push(['verde', 'Seduti', sa.coperti, sa.aperti + (sa.aperti === 1 ? ' tavolo' : ' tavoli') + ' su ' + sa.tavoli, '/servizio/']);
+      if (has('servizio')) tiles.push(['blu', 'Da fare', (sa.conti || 0) + (sa.da_riapparecchiare || 0), (sa.conti === 1 ? '1 conto' : (sa.conti || 0) + ' conti') + ' · ' + (sa.da_riapparecchiare || 0) + ' da riapparecchiare', '/servizio/#comande']);
+      if (has('servizio')) tiles.push(['menta', 'Incasso', eur0(inc.totale), (+sa.aperto ? '+ ' + eur0(sa.aperto) + ' ai tavoli aperti' : inc.coperti + ' coperti chiusi'), '/servizio/#giornata']);
+      if (has('cantina')) tiles.push(['rosa', 'Cantina', ca.sotto || 0, (ca.sotto === 1 ? 'vino' : 'vini') + ' sotto scorta' + (ca.finiti ? ' · ' + ca.finiti + ' finiti' : ''), '/cantina/']);
+      else if (has('briefing')) tiles.push(['rosa', 'Briefing', br ? (br.letto ? '✓' : '!') : '—', br ? (br.letto ? 'letto' : 'da leggere') : 'non ancora scritto', '/briefing/']);
+      box.classList.remove('sk');
+      box.innerHTML = tiles.map(function (t) { return '<a class="kpi k-' + t[0] + '" href="' + t[4] + '"><small>' + esc(t[1]) + '</small><b>' + esc(t[2] == null ? '0' : t[2]) + '</b><span>' + esc(t[3]) + '</span></a>'; }).join('');
+      if (!mid) return;
+      var arr = d.prossimi || [], al = d.allergie || [];
+      var html = '';
+      if (has('prenotazioni')) html += '<section class="card dash-card"><header><h3>Prossimi arrivi</h3><a href="/prenotazioni/">Agenda</a></header>' + (arr.length ? arr.map(function (r) {
+          return '<a class="dash-r" href="/prenotazioni/">' + avatar(r.nome) + '<span class="t"><b>' + esc(r.nome) + '</b><small>' + r.coperti + (r.coperti === 1 ? ' ospite' : ' ospiti') + ' · ' + esc(String(r.ora).slice(0, 5)) + (r.tavolo ? ' · tavolo ' + esc(r.tavolo) : '') + (r.occasione ? ' · ' + esc(r.occasione) : '') + '</small></span>' +
+            (r.tipo === 'vip' ? '<em class="vip">VIP</em>' : r.visite > 2 ? '<em class="hab">' + r.visite + '° visita</em>' : '') + '</a>';
+        }).join('') : '<p class="dash-vuoto">Nessun arrivo in programma.</p>') + '</section>';
+      if (has('prenotazioni') || has('servizio')) html += '<section class="card dash-card dash-al"><header><h3><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4l9 16H3z"/><path d="M12 10v4.5M12 17.5v.5"/></svg>Allergie questa sera</h3></header>' + (al.length ? al.map(function (a) {
+          return '<div class="dash-a"><b>' + esc(a.nome) + '</b><small>' + (a.seduti ? 'al tavolo ' + esc(a.tavolo || '') : (a.ora ? 'alle ' + esc(String(a.ora).slice(0, 5)) : '') + (a.tavolo ? ' · tavolo ' + esc(a.tavolo) : '')) + '</small><span>' + (a.allergie || []).map(function (x) { return '<i>' + esc(x) + '</i>'; }).join('') + '</span></div>';
+        }).join('') : '<p class="dash-vuoto">Nessuna allergia segnalata.</p>') + '</section>';
+      mid.innerHTML = html ? '<div class="dash-grid">' + html + '</div>' : '';
+    }
+    var c = lsGet(K); if (c) paint(c);
+    rpc('sala_cruscotto', { p_owner: S.ws }).then(function (d) { lsSet(K, d); paint(d); }).catch(function () { if (!c && box) { box.classList.remove('sk'); box.innerHTML = ''; } });
+  }
+  var crT = null;
+  addEventListener('sp-evento', function () { clearTimeout(crT); crT = setTimeout(function () { var app = document.getElementById('cruscotto'); if (app && app.parentNode) cruscotto(app.parentNode, function (id) { return MODS.some(function (m) { return m.id === id && modOn(m) && modAllowed(m); }); }); }, 700); });
 
   // il database ha gli SQL che servono a questa versione dell'app? (sala_schema ↔ SALA_SCHEMA in core/moduli.js)
   function salute(box) {

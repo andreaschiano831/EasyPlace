@@ -98,6 +98,50 @@ r=$(psql -X -At -d $DB -c "select count(*) from public.sala_chiavi where impront
 KI=$(as $CAPO capo@x.it "select id from public.sala_chiavi_elenco('$CAPO')")
 as $CAPO capo@x.it "select public.sala_chiave_revoca('$KI')" >/dev/null
 r=$(psql -X -At -d $DB -c "set role anon; select public.sala_chiusura_chiave('$K')" 2>&1 | grep -c "Chiave non valida" || true); chk "chiave revocata respinta" "$r" "1"
+# ── v2 del Servizio: posti, piatti spostati, tavoli uniti, sconto e mancia, ritmo delle uscite ──
+SA=$(as $COMMIS commis@x.it "select (public.sv_apri((select id from public.sv_tavoli where num='D11' and owner_id='$CAPO'), 2, 'Neri', null, '{latte}')).id")
+SB=$(as $COMMIS commis@x.it "select (public.sv_apri((select id from public.sv_tavoli where num='D18' and owner_id='$CAPO'), 3, 'Blu', null, '{glutine}')).id")
+as $COMMIS commis@x.it "insert into public.sv_righe(owner_id,seduta_id,nome,qta,prezzo,portata,posto) values ('$CAPO','$SA','Crudo',1,28,1,1),('$CAPO','$SA','Risotto',1,24,2,2),('$CAPO','$SB','Linguine',3,26,2,null)" >/dev/null
+r=$(asx $COMMIS commis@x.it "insert into public.sv_righe(owner_id,seduta_id,nome,posto) values ('$CAPO','$SA','X',99)" | grep -c "check" || true); chk "posto: fuori misura respinto" "$r" "1"
+R=$(as $COMMIS commis@x.it "select id from public.sv_righe where seduta_id='$SA' and nome='Risotto'")
+r=$(as $COMMIS commis@x.it "select public.sv_sposta_righe(array['$R']::uuid[], '$SB')"); chk "un piatto spostato su un altro tavolo" "$r" "1"
+r=$(as $COMMIS commis@x.it "select seduta_id = '$SB' and posto is null from public.sv_righe where id='$R'"); chk "il piatto spostato perde il posto" "$r" "t"
+r=$(as $COMMIS commis@x.it "select (public.sv_unisci('$SB', '$SA')).coperti"); chk "tavoli uniti: 2 + 3 coperti" "$r" "5"
+r=$(as $COMMIS commis@x.it "select array_to_string(allergie, ',', '') || '|' || nome from public.sv_sedute where id='$SA'"); chk "uniti: allergie e nomi insieme" "$([[ "$r" == *glutine* && "$r" == *latte* && "$r" == *"Neri + Blu"* ]] && echo ok || echo $r)" "ok"
+r=$(as $COMMIS commis@x.it "select count(*) from public.sv_righe where seduta_id='$SA'"); chk "uniti: tutte le comande sul tavolo che resta" "$r" "3"
+r=$(as $COMMIS commis@x.it "select count(*)||'/'||(select da_riapparecchiare from public.sv_tavoli where num='D18' and owner_id='$CAPO') from public.sv_sedute where id='$SB'"); chk "uniti: l'altro tavolo si libera da riapparecchiare" "$r" "0/true"
+r=$(asx $COMMIS commis@x.it "select public.sv_unisci('$SA', '$SA')" | grep -c "altro tavolo" || true); chk "non si unisce un tavolo con sé stesso" "$r" "1"
+as $COMMIS commis@x.it "update public.sv_righe set marcia_il = now() - interval '30 minutes' where seduta_id='$SA' and portata=1; update public.sv_righe set marcia_il = now() - interval '12 minutes' where seduta_id='$SA' and portata=2" >/dev/null
+r=$(as $COMMIS commis@x.it "select (public.sv_stato('$CAPO'))->'oggi'->>'tra_uscite'"); chk "ritmo della sala tra le uscite (minuti)" "$([ "${r:-0}" -ge 1 ] 2>/dev/null && echo ok || echo $r)" "ok"
+r=$(as $COMMIS commis@x.it "select (public.sv_paga('$SA', 120, 30, 15)).totale"); chk "pagato con sconto: incasso 120" "$r" "120.00"
+r=$(as $COMMIS commis@x.it "select sconto||'/'||mancia||'/'||stato from public.sv_sedute where id='$SA'"); chk "sconto e mancia salvati, tavolo chiuso" "$r" "30.00/15.00/chiuso"
+r=$(as $CAPO capo@x.it "select (public.sala_chiusura('$CAPO'))->'totale'->>'mance'"); chk "chiusura: mance a parte" "$r" "15.00"
+r=$(as $CAPO capo@x.it "select (public.sala_chiusura('$CAPO'))->'totale'->>'tra_uscite'"); chk "chiusura: ritmo delle uscite" "$r" "18"
+r=$(as $CAPO capo@x.it "select count(*) from public.sala_eventi where owner_id='$CAPO' and tipo='unito'"); chk "evento tavoli uniti" "$r" "1"
+# ── foglio di recap: ogni modulo prende la sua parte, e si annulla ──
+VB=$(as $CAPO capo@x.it "select id from public.ca_vini where owner_id='$CAPO' and nome ilike 'Falanghina%' limit 1")
+B0=$(as $CAPO capo@x.it "select bottiglie||'/'||calici_aperti from public.ca_vini where id='$VB'")
+PN=$(as $CAPO capo@x.it "select id from public.pr_prenotazioni where owner_id='$CAPO' and stato='confermata' and giorno = public.sala_oggi() limit 1")
+DT=$(as $CAPO capo@x.it "select id from public.br_dotazione where owner_id='$CAPO' order by nome limit 1"); Q0=$(as $CAPO capo@x.it "select quantita from public.br_dotazione where id='$DT'")
+CR=$(as $CAPO capo@x.it "select id from public.sv_carta where owner_id='$CAPO' and attivo and vino_id is null and portata > 0 limit 1")
+REC="{\"cassa\":{\"incasso\":1830,\"coperti\":41,\"pos\":1200,\"contanti\":630},\"venduto\":[{\"nome\":\"Tagliolini\",\"qta\":12}],\"vini\":[{\"vino_id\":\"$VB\",\"bottiglie\":2,\"calici\":3}],\"no_show\":[\"$PN\"],\"prenotazioni\":[{\"nome\":\"Verdi da telefono\",\"ora\":\"21:00\",\"coperti\":4}],\"rotture\":[{\"dotazione_id\":\"$DT\",\"qta\":2}],\"esauriti\":[\"$CR\"]}"
+r=$(asx $COMMIS commis@x.it "select public.sala_recap_applica('$CAPO', null, '$REC'::jsonb, 'prova-recap-1')" | grep -c "chi guida la sala" || true); chk "recap: il commis non lo applica" "$r" "1"
+as $CAPO capo@x.it "update public.brigata set role='chef_de_rang' where email='commis@x.it'" >/dev/null
+RID=$(as $COMMIS commis@x.it "select (public.sala_recap_applica('$CAPO', null, '$REC'::jsonb, 'prova-recap-1'))->>'id'")
+r=$(as $COMMIS commis@x.it "select (public.sala_recap_applica('$CAPO', null, '$REC'::jsonb, 'prova-recap-1'))->>'gia'"); chk "recap: inviato due volte, applicato una" "$r" "true"
+r=$(as $CAPO capo@x.it "select count(*) from public.ca_movimenti where nota='Dal foglio di recap'"); chk "recap › cantina: bottiglie e calici scaricati" "$r" "2"
+r=$(as $CAPO capo@x.it "select stato from public.pr_prenotazioni where id='$PN'"); chk "recap › prenotazioni: no show" "$r" "no_show"
+r=$(as $CAPO capo@x.it "select coperti||' '||ora from public.pr_prenotazioni where nome='Verdi da telefono'"); chk "recap › prenotazioni: presa a voce" "$r" "4 21:00:00"
+r=$(as $CAPO capo@x.it "select $Q0 - quantita from public.br_dotazione where id='$DT'"); chk "recap › dotazione: rotture" "$r" "2"
+r=$(as $CAPO capo@x.it "select attivo from public.sv_carta where id='$CR'"); chk "recap › carta: esaurito tolto" "$r" "f"
+r=$(as $CAPO capo@x.it "select (public.sala_chiusura('$CAPO'))->'recap'->'cassa'->>'incasso'"); chk "recap nella chiusura: incasso dal foglio" "$r" "1830"
+r=$(as $COMMIS commis@x.it "select (public.sala_recap_annulla('$RID'))->>'annullati'"); chk "recap annullato: 6 modifiche" "$r" "6"
+r=$(as $CAPO capo@x.it "select bottiglie||'/'||calici_aperti from public.ca_vini where id='$VB'"); chk "annullato › cantina com'era" "$r" "$B0"
+r=$(as $CAPO capo@x.it "select stato||'/'||(select count(*) from public.pr_prenotazioni where nome='Verdi da telefono')||'/'||(select quantita from public.br_dotazione where id='$DT')||'/'||(select attivo from public.sv_carta where id='$CR') from public.pr_prenotazioni where id='$PN'"); chk "annullato › prenotazioni, dotazione e carta com'erano" "$r" "confermata/0/$Q0/true"
+r=$(as $CAPO capo@x.it "select (public.sala_chiusura('$CAPO'))->'recap'"); chk "annullato › sparito dalla chiusura" "${r:-null}" "null"
+r=$(as $COMMIS commis@x.it "select (public.sala_recap_applica('$CAPO', null, '$REC'::jsonb, 'prova-recap-1'))->>'gia'"); chk "recap: dopo l'annullo si può riapplicare" "$r" "false"
+as $CAPO capo@x.it "update public.brigata set role='commis' where email='commis@x.it'" >/dev/null
+r=$(as $CAPO capo@x.it "select (public.wl_ai_conta())->>'ok'"); chk "limite AI: conta le richieste" "$r" "true"
 psql -q -X -d $DB -c "insert into auth.users(id,email) values ('33333333-3333-3333-3333-333333333333','altro@x.it') on conflict do nothing" >/dev/null
 ZA=$(psql -X -At -d $DB -c "select id from public.sv_zone where owner_id='$CAPO' limit 1" | tail -1)   # un id visto altrove
 r=$(asx 33333333-3333-3333-3333-333333333333 altro@x.it "insert into public.sv_tavoli(owner_id,num,zona_id) values ('33333333-3333-3333-3333-333333333333','X1','$ZA')" | grep -c "altro locale" || true); chk "integrità: niente tavoli nella zona di un altro locale" "$r" "1"
@@ -107,5 +151,5 @@ n=$(psql -X -At -d $DB -c "select string_agg(c.conrelid::regclass || '.' || a.at
 chk "ogni collegamento ha il suo indice" "${n:-nessuno}" "nessuno"
 r=$(as $CAPO capo@x.it "select (public.sala_demo_togli('$CAPO'))->>'tolti'"); chk "togli demo" "$([ "$r" -gt 20 ] && echo ok)" "ok"
 r=$(as $CAPO capo@x.it "select count(*) from public.sv_tavoli where owner_id='$CAPO'"); chk "dopo: nessun tavolo demo" "$r" "0"
-psql -q -d postgres -c "drop database $DB" >/dev/null
+[ -n "${KEEP:-}" ] || psql -q -d postgres -c "drop database $DB" >/dev/null
 echo "Tutto a posto."

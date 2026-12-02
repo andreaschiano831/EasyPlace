@@ -14,7 +14,7 @@
 }
 .ticket{font-family:'JetBrains Mono',ui-monospace,Menlo,monospace}
 /* nei temi chiari le superfici sono carta piena: niente vetro, niente riflessi */
-html:not([data-tema=ebano]):not([data-tema=bordeaux]):not([data-tema=ottanio]){
+html:not([data-tema=ebano]):not([data-tema=bordeaux]):not([data-tema=ottanio]):not([data-tema=notte]){
   --line:var(--hair);--glass:var(--card);--glass-hi:var(--card);--sh:var(--lift);
 }
 

@@ -279,6 +279,7 @@
   K.badges = function () { K.badge('attesa', S.pren.filter(function (p) { return p.stato === 'attesa' && p.giorno === K.day(); }).length); };
   K.start({
     load: load, realtime: ['pr_prenotazioni', 'pr_ospiti', 'sv_sedute'],
+    azioni: { nuova: { tab: 'agenda', fn: function () { prenSheet(null); } }, walkin: { tab: 'attesa', fn: function () { walkIn(); } } },
     snapshot: function () { return { pren: S.pren, ospiti: S.ospiti, tavoli: S.tavoli, zone: S.zone, aperti: S.aperti }; },
     restore: function (c) { if (!c) return; S.pren = c.pren || []; S.ospiti = c.ospiti || []; S.tavoli = c.tavoli || []; S.zone = c.zone || []; S.aperti = c.aperti || []; },
     hasData: function () { return S.pren.length || S.ospiti.length; },

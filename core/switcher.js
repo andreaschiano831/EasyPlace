@@ -4,18 +4,19 @@
    Usa i colori del tema scelto (core/temi.js). Tasti: 1-9 per scegliere, Esc per chiudere. */
 (function () {
   var PAL = {
+    notte: ['#0E1118', '#181F2B', '#ECE6DA', '#7C6EF5', '#28324B'],
     salvia: ['#EEF1EA', '#FCFDFA', '#151914', '#8BB62E', '#34462E'], crema: ['#F5EFE0', '#FDFAF3', '#1A1410', '#A8772A', '#3A2E22'],
     avorio: ['#FAF8F2', '#FFFFFF', '#1C1A18', '#8B7A3A', '#2E2C26'], carta: ['#EDE4D0', '#F5EDD8', '#1E1810', '#A87830', '#3B2C1A'],
     ebano: ['#0E0C09', '#17140F', '#EDE5D0', '#D4AE42', '#2A241A'], bordeaux: ['#1A0A10', '#240E16', '#F0E4E8', '#D4A878', '#3A1624'],
     ottanio: ['#081418', '#0C1E24', '#E4F0EE', '#8CCCC0', '#123038']
   };
-  var FROM_R = { 't-eclat': 'salvia', 't-crema': 'crema', 't-avorio': 'avorio', 't-carta': 'carta', 't-ebano': 'ebano', 't-bordeaux': 'bordeaux', 't-ottanio': 'ottanio' };
+  var FROM_R = { 't-notte': 'notte', 't-eclat': 'salvia', 't-crema': 'crema', 't-avorio': 'avorio', 't-carta': 'carta', 't-ebano': 'ebano', 't-bordeaux': 'bordeaux', 't-ottanio': 'ottanio' };
   function ls(k) { try { return JSON.parse(localStorage.getItem(k) || 'null'); } catch (e) { return null; } }
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
   function tema() {
     if (window.WLTema) return WLTema.get();
     var r = null, t = null; try { r = localStorage.getItem('mdl_th'); t = localStorage.getItem('wl_tema'); } catch (e) {}
-    return FROM_R[r] || (PAL[t] ? t : 'salvia');
+    return FROM_R[r] || (PAL[t] ? t : 'notte');
   }
   function ctx() {
     var raw = ls('wl_auth'), s = raw && raw.currentSession ? raw.currentSession : raw, uid = s && s.user && s.user.id;

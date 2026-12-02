@@ -237,7 +237,7 @@ main{max-width:880px;margin:0 auto;padding:14px 16px calc(120px + var(--safe-b))
 @media(min-width:700px){.sh-wrap{align-items:center}.sh{border-radius:28px;max-height:88vh}.sh.tall{height:auto}.sh{transform:translateY(24px) scale(.97);opacity:0;transition:transform .32s var(--ease),opacity .25s}.sh-wrap.on .sh{opacity:1}}
 .sh-grip{width:40px;height:5px;border-radius:9px;background:rgba(var(--tint-rgb),.22);margin:9px auto 0;flex:none}
 .sh-x{position:absolute;top:12px;right:12px;z-index:2}
-.sh-body{flex:1;overflow-y:auto;overscroll-behavior:contain;padding:8px 20px 24px;-webkit-overflow-scrolling:touch}
+.sh-body{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:8px 20px 24px;-webkit-overflow-scrolling:touch}
 .sh-foot{flex:none;display:flex;gap:8px;justify-content:flex-end;padding:12px 20px calc(12px + var(--safe-b));border-top:1px solid var(--rim);background:rgba(var(--sheet-rgb),.9)}
 .sh-foot .btn{flex:1;max-width:280px}
 .sh-hd{padding:8px 44px 10px 0}

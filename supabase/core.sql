@@ -242,6 +242,33 @@ drop policy if exists sch_sel on public.sala_schema;
 create policy sch_sel on public.sala_schema for select to authenticated using (true);
 revoke all on public.sala_schema from anon;
 grant select on public.sala_schema to authenticated;
-insert into public.sala_schema(file, versione) values ('core', 1) on conflict (file) do update set versione = excluded.versione, at = now();
+-- ─── LIMITE DELL'AI (api/assist.js): richieste per persona, all'ora e al giorno ───
+create table if not exists public.wl_ai_uso (
+  user_id uuid not null,
+  giorno  date not null default current_date,
+  ora     int  not null default extract(hour from now())::int,
+  n       int  not null default 0,
+  primary key (user_id, giorno, ora)
+);
+alter table public.wl_ai_uso enable row level security;
+revoke all on public.wl_ai_uso from anon, authenticated;
+create or replace function public.wl_ai_conta(p_ora int default 40, p_giorno int default 150)
+returns jsonb language plpgsql security definer set search_path = public as $$
+declare u uuid := auth.uid(); h int := extract(hour from now())::int; nh int; nd int;
+begin
+  if u is null then return jsonb_build_object('ok', false, 'troppe', 'ora'); end if;
+  select coalesce(sum(n), 0) into nd from public.wl_ai_uso where user_id = u and giorno = current_date;
+  select coalesce(n, 0) into nh from public.wl_ai_uso where user_id = u and giorno = current_date and ora = h;
+  if coalesce(nd, 0) >= p_giorno then return jsonb_build_object('ok', false, 'troppe', 'giorno'); end if;
+  if coalesce(nh, 0) >= p_ora then return jsonb_build_object('ok', false, 'troppe', 'ora'); end if;
+  insert into public.wl_ai_uso(user_id, giorno, ora, n) values (u, current_date, h, 1)
+  on conflict (user_id, giorno, ora) do update set n = public.wl_ai_uso.n + 1;
+  delete from public.wl_ai_uso where user_id = u and giorno < current_date - 7;
+  return jsonb_build_object('ok', true, 'ora', coalesce(nh, 0) + 1, 'giorno', coalesce(nd, 0) + 1);
+end $$;
+revoke all on function public.wl_ai_conta(int, int) from public;
+grant execute on function public.wl_ai_conta(int, int) to authenticated;
+
+insert into public.sala_schema(file, versione) values ('core', 2) on conflict (file) do update set versione = excluded.versione, at = now();
 
 notify pgrst, 'reload schema';
