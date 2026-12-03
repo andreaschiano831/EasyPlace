@@ -17,23 +17,26 @@
       tab_bicchieri: I('<path d="M6.5 4h11l-1.4 15.2a1.4 1.4 0 0 1-1.4 1.3H9.3a1.4 1.4 0 0 1-1.4-1.3z"/><path d="M7.2 10h9.6"/>'), tab_movimenti: I('<path d="M4 7h13l-3-3M20 17H7l3 3"/>') } });
   if (K.dead) return;
   var S = K.S, esc = K.esc, IC = K.IC, q = K.q, qa = K.qa;
-  S.bt = []; S.dr = []; S.bic = []; S.mov = []; S.bmov = []; S.cons = {}; S.ven = {}; S.venB = {}; S.q = ''; S.f = ''; S.fd = '';
+  S.bt = []; S.dr = []; S.bic = []; S.mov = []; S.bmov = []; S.cons = {}; S.costi = {}; S.ven = {}; S.venB = {}; S.q = ''; S.f = ''; S.fd = '';
   var IX = { truck: I('<path d="M3 6h11v10H3zM14 9h4l3 3v4h-7"/><circle cx="7" cy="17.5" r="1.8"/><circle cx="17" cy="17.5" r="1.8"/>', 18), count: I('<path d="M5 4h14v16H5z"/><path d="M9 8h6M9 12h6M9 16h3"/>', 18),
     up: I('<path d="M4 17l6-6 4 4 6-7"/><path d="M14 8h6v6"/>', 16), crack: I('<path d="M6.5 4h11l-1.4 15.2a1.4 1.4 0 0 1-1.4 1.3H9.3a1.4 1.4 0 0 1-1.4-1.3z"/><path d="M11 4l1.5 4-2 3 2 3"/>', 16),
     hour: I('<path d="M7 3h10M7 21h10M8 3c0 4.5 8 5.5 8 9s-8 4.5-8 9M16 3c0 4.5-8 5.5-8 9"/>', 12), shake: I('<path d="M8 8h8l-1 13H9z"/><path d="M9 8l.5-3h5l.5 3"/><path d="M10.5 5V3h3v2"/>', 16),
-    ice: I('<rect x="5" y="5" width="9" height="9" rx="1.5"/><rect x="10" y="10" width="9" height="9" rx="1.5"/>', 16), leaf: I('<path d="M5 19c0-8 5-13 14-14-1 9-6 14-14 14z"/><path d="M5 19l7-7"/>', 16) };
+    ice: I('<rect x="5" y="5" width="9" height="9" rx="1.5"/><rect x="10" y="10" width="9" height="9" rx="1.5"/>', 16), camera: I('<path d="M4 8h3l1.5-2.5h7L17 8h3v11H4z"/><circle cx="12" cy="13" r="3.5"/>', 18),
+    spark: I('<path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/>', 18), doc: I('<path d="M6 3h9l3 3v15H6z"/><path d="M9 11h6M9 15h6M9 7h3"/>', 18), leaf: I('<path d="M5 19c0-8 5-13 14-14-1 9-6 14-14 14z"/><path d="M5 19l7-7"/>', 16) };
   var CAT = [['gin', 'Gin'], ['vodka', 'Vodka'], ['rum', 'Rum'], ['whisky', 'Whisky'], ['tequila', 'Tequila e mezcal'], ['brandy', 'Brandy e cognac'], ['aperitivo', 'Aperitivi e bitter'], ['vermouth', 'Vermouth'],
     ['amaro', 'Amari'], ['liquore', 'Liquori'], ['vino', 'Vini e bollicine'], ['birra', 'Birre'], ['bibita', 'Bibite e toniche'], ['sciroppo', 'Sciroppi'], ['altro', 'Altro']];
   var CCOL = { gin: '#6FA8C0', vodka: '#A9B7C6', rum: '#B06A2C', whisky: '#C68A3A', tequila: '#C9B260', brandy: '#9A4F2A', aperitivo: '#E0573A', vermouth: '#8B2A3A', amaro: '#5A4632', liquore: '#E2BE3C', vino: '#C9B458', birra: '#E1A93B', bibita: '#7FB8A3', sciroppo: '#D08AA0', altro: '#8A8F86' };
   var METODI = [['build', 'Build'], ['shake', 'Shake'], ['stir', 'Stir'], ['muddle', 'Muddle'], ['blend', 'Blend'], ['throw', 'Throw']];
   var GTIPI = [['tumbler', 'Tumbler'], ['highball', 'Highball'], ['coppa', 'Coppa'], ['martini', 'Martini'], ['calice', 'Calice'], ['flute', 'Flute'], ['tiki', 'Tiki'], ['shot', 'Shot'], ['mug', 'Mug'], ['brocca', 'Brocca'], ['attrezzo', 'Attrezzo'], ['altro', 'Altro']];
-  var MOV = { carico: 'Carico', vendita: 'Versato', rottura: 'Rotta', omaggio: 'Omaggio', uso: 'Uso interno', inventario: 'Conta' };
+  var MOV = { carico: 'Carico', vendita: 'Versato', rottura: 'Rotta', omaggio: 'Omaggio', uso: 'Uso interno', inventario: 'Conta', costo: 'Costo' };
+  var AL = ['glutine', 'crostacei', 'uova', 'pesce', 'arachidi', 'soia', 'latte', 'frutta a guscio', 'sedano', 'senape', 'sesamo', 'solfiti', 'lupini', 'molluschi'];
   function catNome(c) { return (CAT.filter(function (x) { return x[0] === c; })[0] || [0, 'Altro'])[1]; }
   function n2(x) { return String(Math.round(x * 100) / 100).replace('.', ','); }
   function load() {
     return K.rpc('ba_stato', { p_owner: S.ws }).then(function (d) {
       S.bt = d.bottiglie || []; S.dr = d.drink || []; S.bic = d.bicchieri || []; S.mov = d.movimenti || []; S.bmov = d.bic_mov || [];
       S.cons = {}; (d.consumo || []).forEach(function (c) { S.cons[c.bottiglia_id] = c; });
+      S.costi = {}; (d.costi || []).forEach(function (c) { S.costi[c.bottiglia_id] = c; });
       S.ven = {}; S.venB = {}; (d.venduti || []).forEach(function (v) { if (v.drink_id) S.ven[v.drink_id] = +v.qta; if (v.bott_id) S.venB[v.bott_id] = +v.qta; });
     });
   }
@@ -87,7 +90,7 @@
       '<div class="chips ca-f"><button type="button" class="chip' + (!S.f ? ' on' : '') + '" data-f="">Tutte</button>' +
       [['sotto', 'Sotto scorta', sc.length], ['aperte', 'Aperte', ap.length], ['carta', 'Lisci in carta', S.bt.filter(function (b) { return b.in_carta; }).length]].map(function (f) { return f[2] ? '<button type="button" class="chip' + (S.f === f[0] ? ' on' : '') + '" data-f="' + f[0] + '">' + f[1] + '<em>' + f[2] + '</em></button>' : ''; }).join('') +
       cats.map(function (c) { return '<button type="button" class="chip' + (S.f === c[0] ? ' on' : '') + '" data-f="' + c[0] + '">' + c[1] + '</button>'; }).join('') + '</div>' +
-      (can ? '<div class="ca-tools"><button class="btn pri" id="bAdd">' + IC.plus + 'Bottiglia</button><button class="btn" id="bConta">' + IX.count + 'Conta il bar</button></div>' : '');
+      (can ? '<div class="ca-tools"><button class="btn pri" id="bAdd">' + IC.plus + 'Bottiglia</button><button class="btn" id="bAi">' + IX.camera + 'Foto o fattura</button><button class="btn" id="bConta">' + IX.count + 'Conta il bar</button></div>' : '');
     var l = S.bt.filter(function (b) {
       var ok = !S.f || b.categoria === S.f || (S.f === 'sotto' && sotto(b)) || (S.f === 'aperte' && b.misura === 'cl' && +b.aperta > 0) || (S.f === 'carta' && b.in_carta);
       return ok && (!n || (b.nome + ' ' + (b.marca || '') + ' ' + (b.posizione || '') + ' ' + (b.fornitore || '') + ' ' + catNome(b.categoria)).toLowerCase().indexOf(n) > -1);
@@ -106,6 +109,7 @@
     qa(el, '[data-in]').forEach(function (b) { b.onclick = function () { carico(bott(b.dataset.in)); }; });
     if (K.$('bAdd')) K.$('bAdd').onclick = function () { formSheet(null); };
     if (K.$('bConta')) K.$('bConta').onclick = contaSheet;
+    if (K.$('bAi')) K.$('bAi').onclick = aiMenu;
     if (K.$('ordB')) K.$('ordB').onclick = ordineSheet;
   }
   function card(b) {
@@ -158,7 +162,7 @@
     var usa = S.dr.filter(function (d) { return (d.ingredienti || []).some(function (x) { return x.b === b.id; }); });
     var ric = cd && b.prezzo ? Math.round(+b.prezzo / cd * 10) / 10 : null, lv = Math.round((+b.aperta || 0) * 10);
     K.sheet('<small class="sp-k">' + esc(catNome(b.categoria)) + (b.posizione ? ' · ' + esc(b.posizione) : '') + '</small><h3 class="fd sp-h">' + esc(b.nome) + '</h3>' +
-      '<div class="sp-facts"><span><b>' + (+b.piene || 0) + '</b> ' + unita(b, +b.piene) + '</span>' + (b.misura === 'cl' ? '<span>aperta <b>' + Math.round((+b.aperta || 0) * 100) + '%</b></span><span><b>' + n2(+b.formato) + '</b> cl</span>' : '') + (b.costo != null ? '<span>costo <b>' + K.eur(b.costo) + '</b></span>' : '') + '</div>' +
+      '<div class="sp-facts"><span><b>' + (+b.piene || 0) + '</b> ' + unita(b, +b.piene) + '</span>' + (b.misura === 'cl' ? '<span>aperta <b>' + Math.round((+b.aperta || 0) * 100) + '%</b></span><span><b>' + n2(+b.formato) + '</b> cl</span>' : '') + (b.costo != null ? '<span>costo <b>' + K.eur(b.costo) + '</b>' + costoDelta(b) + '</span>' : '') + '</div>' +
       (b.misura === 'cl' && can ? '<h4 class="h3">Livello della bottiglia aperta</h4><div class="ba-lv" id="lv">' + [0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map(function (i) { return '<button type="button" data-lv="' + i + '" class="' + (i === lv ? 'on' : '') + (i <= lv && lv ? ' fill' : '') + '" aria-label="' + (i * 10) + '%"><i style="--h:' + (i * 10 + 6) + '%"></i><small>' + (i ? i * 10 + '%' : 'vuota') + '</small></button>'; }).join('') + '</div><p class="hint">Un tocco e la conta è fatta: le piene restano ' + (+b.piene || 0) + '.</p>' : '') +
       '<div class="ca-num"><span><small>' + (b.misura === 'pz' ? 'costo a pezzo' : 'costo a dose') + '</small><b>' + (cd != null ? K.eur(Math.round(cd * 100) / 100) : '—') + '</b></span>' +
         '<span><small>' + (b.in_carta ? 'liscio in carta' : 'prezzo liscio') + '</small><b>' + (b.prezzo != null ? K.eur(b.prezzo) + (ric ? ' · ×' + String(ric).replace('.', ',') : '') : '—') + '</b></span>' +
@@ -179,7 +183,7 @@
   }
   function movRow(m) {
     var b = bott(m.bottiglia_id), d = +m.delta, pz = b && b.misura === 'pz';
-    var qt = m.cl && m.tipo !== 'carico' && m.tipo !== 'inventario' ? n2(+m.cl) + ' cl' : (d > 0 ? '+' : '') + n2(Math.round(d * 100) / 100) + (pz ? ' pz' : ' bt');
+    var qt = m.tipo === 'costo' ? K.eur(m.costo_prima) + ' → ' + K.eur(m.costo_dopo) : m.cl && m.tipo !== 'carico' && m.tipo !== 'inventario' ? n2(+m.cl) + ' cl' : (d > 0 ? '+' : '') + n2(Math.round(d * 100) / 100) + (pz ? ' pz' : ' bt');
     return '<div class="sp-ci2 ca-m t-' + m.tipo + '"><span class="sp-n"><b>' + MOV[m.tipo] + (S.tab === 'movimenti' && b ? ' · ' + esc(b.nome) : '') + (m.drink && (!b || m.drink !== b.nome) ? ' · ' + esc(m.drink) : '') + '</b><small>' + esc(K.dayShort(K.day(new Date(m.at)))) + ' ' + K.hhmm(m.at) + (m.nota ? ' · ' + esc(m.nota) : '') + '</small></span><span class="sp-p">' + qt + '</span></div>';
   }
   function formSheet(b) {
@@ -271,8 +275,9 @@
     var top = S.dr.slice().sort(function (a, b) { return (S.ven[b.id] || 0) - (S.ven[a.id] || 0); })[0];
     var html = '<section class="sp-hero ba-hero"><div class="sp-hero-t"><small>La drink list</small><h2 class="fd">' + inc.length + (inc.length === 1 ? ' drink in carta' : ' drink in carta') + '</h2><p>' + (med != null ? 'costo medio ' + med + '% del prezzo' : 'aggiungi i costi alle bottiglie per il costo dei drink') + (top && S.ven[top.id] ? ' · il più chiesto: ' + esc(top.nome) + ' (' + S.ven[top.id] + ')' : '') + '</p></div>' +
       '<div class="sp-kpi"><button type="button" data-fd=""><b>' + S.dr.length + '</b><span>ricette</span></button><button type="button" data-fd="fin"><b>' + fin.length + '</b><span>non si possono fare</span></button><button type="button" data-fd="alti"><b>' + alti.length + '</b><span>costo alto o senza prezzo</span></button></div></section>';
+    html += costiSaliti();
     html += '<div class="chips ca-f"><button type="button" class="chip' + (!S.fd ? ' on' : '') + '" data-fd="">Tutti</button>' + cats.map(function (c) { return '<button type="button" class="chip' + (S.fd === c ? ' on' : '') + '" data-fd="' + esc(c) + '">' + esc(c) + '</button>'; }).join('') + '</div>' +
-      '<div class="ca-tools">' + (can ? '<button class="btn pri" id="dAdd">' + IC.plus + 'Drink</button>' : '') + '<button class="btn" id="dCarta">' + IC.print + 'Carta del bar</button>' + (can ? '<button class="btn" id="dSync">' + IC.sync + 'Nel Servizio</button>' : '') + '</div>';
+      '<div class="ca-tools">' + (can ? '<button class="btn pri" id="dAdd">' + IC.plus + 'Drink</button><button class="btn" id="dAi">' + IX.spark + 'Con l’AI</button>' : '') + '<button class="btn" id="dCarta">' + IC.print + 'Carta del bar</button>' + (can ? '<button class="btn" id="dSync">' + IC.sync + 'Nel Servizio</button>' : '') + '</div>';
     var l = S.dr.filter(function (d) { return !S.fd || d.categoria === S.fd || (S.fd === 'fin' && d.in_carta && finiti(d).length) || (S.fd === 'alti' && alti.indexOf(d) > -1); });
     var gc = []; l.forEach(function (d) { if (gc.indexOf(d.categoria) < 0) gc.push(d.categoria); });
     gc.forEach(function (c) { var g = l.filter(function (d) { return d.categoria === c; }); html += '<h3 class="h3">' + esc(c) + '<small>' + g.length + '</small></h3><div class="ba-dl">' + g.map(dcard).join('') + '</div>'; });
@@ -283,6 +288,7 @@
     qa(el, '[data-dr]').forEach(function (c) { c.onclick = function () { drinkSheet(drink(c.dataset.dr)); }; });
     if (K.$('dAdd')) K.$('dAdd').onclick = function () { drinkForm(null); };
     if (K.$('dCarta')) K.$('dCarta').onclick = cartaSheet;
+    if (K.$('dAi')) K.$('dAi').onclick = function () { aiInput('drink'); };
     if (K.$('dSync')) K.$('dSync').onclick = function () { K.rpc('ba_sync_carta', { p_owner: S.ws }).then(function (n) { K.toast(n + ' voci del bar aggiornate nella carta del Servizio'); }).catch(K.fail); };
   }
   function dcard(d) {
@@ -385,6 +391,222 @@
         var t = 'Bar · ' + S.kname + '\n' + gc.map(function (c) { return '\n' + c.toUpperCase() + '\n' + dl.filter(function (d) { return d.categoria === c; }).map(function (d) { return d.nome + ' · ' + K.eur(d.prezzo); }).join('\n'); }).join('\n') + (li.length ? '\n\nDISTILLATI E LISCI\n' + li.map(function (b) { return b.nome + ' · ' + K.eur(b.prezzo); }).join('\n') : '');
         if (navigator.share) navigator.share({ title: 'Carta del bar', text: t }).catch(function () {}); else if (navigator.clipboard) navigator.clipboard.writeText(t).then(function () { K.toast('Carta copiata'); }); else prompt('Carta del bar', t);
       };
+    }, { tall: true });
+  }
+
+  /* ══════════════ COSTI ══════════════ */
+  // di quanto è cambiato il costo dall'ultima volta (fattura, listino o a mano)
+  function delta(c) { return c && +c.prima > 0 ? Math.round((+c.dopo - +c.prima) / +c.prima * 1000) / 10 : null; }
+  function costoDelta(b) { var c = S.costi[b.id], d = delta(c); return d ? ' <em class="ba-dlt ' + (d > 0 ? 'up' : 'down') + '">' + (d > 0 ? '+' : '') + String(d).replace('.', ',') + '% dal ' + esc(K.dayShort(K.day(new Date(c.at)))) + '</em>' : ''; }
+  // i costi saliti negli ultimi 60 giorni e i drink che toccano, col prezzo per tornare al 22%
+  function costiSaliti() {
+    var l = S.bt.filter(function (b) { var c = S.costi[b.id]; return c && delta(c) > 0 && Date.now() - new Date(c.at).getTime() < 60 * 864e5; });
+    if (!l.length) return '';
+    return '<section class="panel ba-up"><h4>' + IX.up + 'Costi saliti<small>ultimi 60 giorni</small></h4>' + l.map(function (b) {
+      var c = S.costi[b.id], dr = S.dr.filter(function (d) { return d.in_carta && (d.ingredienti || []).some(function (x) { return x.b === b.id; }); });
+      return '<div class="ba-upr"><span class="ba-uph"><b>' + esc(b.nome) + '</b><small>' + K.eur(c.prima) + ' → ' + K.eur(c.dopo) + '</small><em class="ba-dlt up">+' + String(delta(c)).replace('.', ',') + '%</em></span>' +
+        (!dr.length ? '<small class="ba-upn">' + (b.in_carta ? 'liscio in carta a ' + K.eur(b.prezzo) : 'nessun drink in carta la usa') + '</small>' : '') +
+        (dr.length ? '<span class="ba-upd">' + dr.map(function (d) { var p = pct(d), sug = Math.ceil(costoDrink(d).costo / 0.22); return '<button type="button" class="pill" data-dr="' + d.id + '">' + esc(d.nome) + (p != null ? ' <i class="ba-fc ' + pctCls(p) + '">' + p + '%</i>' : '') + (p > 22 && d.prezzo != null && sug > d.prezzo ? ' <small>→ ' + K.eur(sug) + '</small>' : '') + '</button>'; }).join('') + '</span>' : '') + '</div>';
+    }).join('') + '</section>';
+  }
+
+  /* ══════════════ AI: fatture, conta da foto, ricette ══════════════ */
+  function norm(x) { return String(x || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/\b\d+([.,]\d+)?\s*(cl|ml|lt|l)\b/g, ' ').replace(/[^a-z0-9]+/g, ' ').trim(); }
+  function pulito(n) { return String(n || '').split(' · ')[0].replace(/\s*\([^)]*\)\s*$/, '').trim(); }
+  // la bottiglia del bar che corrisponde a un nome letto (nome, marca, formato)
+  function trovaB(nome, marca, formato) {
+    var n = norm(pulito(nome)), m = norm(marca), best = null, bs = 0;
+    if (!n) return null;
+    S.bt.forEach(function (b) {
+      var bn = norm(b.nome), bm = norm(b.marca), sc = bn === n ? 100 : (bn.length > 2 && n.length > 2 && (n.indexOf(bn) > -1 || bn.indexOf(n) > -1)) ? 75 : 0;
+      if (!sc) { var a = n.split(' ').filter(function (w) { return w.length > 2; }), c = (bn + ' ' + bm).split(' ').filter(function (w) { return w.length > 2; }), k = a.filter(function (w) { return c.indexOf(w) > -1; }).length; if (k) sc = Math.round(k / Math.max(a.length, 1) * 70); }
+      if (sc && m && bm && (bm.indexOf(m) > -1 || m.indexOf(bm) > -1)) sc += 10;
+      if (sc && +formato > 0 && b.misura === 'cl') sc += Math.abs(+b.formato - +formato) < 1 ? 8 : -15;
+      if (sc > bs) { bs = sc; best = b; }
+    });
+    return bs >= 50 ? best : null;
+  }
+  function nomiBar(conCome) { return S.bt.map(function (b) { return b.nome + (conCome ? ' · ' + (b.misura === 'pz' ? 'a pezzi' : n2(+b.formato) + ' cl') : ' (' + catNome(b.categoria).toLowerCase() + ')'); }); }
+  function aiMenu() {
+    K.sheet('<small class="sp-k">Con l’AI</small><h3 class="fd sp-h">Cosa fotografi?</h3><div class="sp-menu">' +
+      '<button type="button" id="aDoc">' + IX.doc + '<span><b>Fattura, DDT o listino</b><small>carica le bottiglie arrivate e aggiorna i costi; un listino aggiorna solo i costi</small></span></button>' +
+      '<button type="button" id="aCon">' + IX.camera + '<span><b>Conta da foto</b><small>lo scaffale, il bancone o il frigo, oppure il foglio della conta scritto a mano</small></span></button>' +
+      '<button type="button" id="aDr">' + IX.spark + '<span><b>Ricette e drink list</b><small>dalla carta, dal ricettario o solo dai nomi: le dosi dei classici le propongo io</small></span></button></div>',
+    function (sh) { q(sh, '#aDoc').onclick = function () { aiInput('bar_doc'); }; q(sh, '#aCon').onclick = function () { aiInput('bar_conta'); }; q(sh, '#aDr').onclick = function () { aiInput('drink'); }; });
+  }
+  var AIT = {
+    bar_doc: ['Fattura, DDT o listino', 'Fotografa il documento del fornitore (anche più pagine). Leggo prodotti, bottiglie o pezzi e costo netto: tu controlli gli abbinamenti, poi carico e aggiorno i costi in un colpo.', 'Fotografa il documento', 'Oppure incolla le righe: «Gin Mare 70 cl 6 bt 27,00»…'],
+    bar_conta: ['Conta da foto', 'Una foto per ripiano (scaffale, bancone, frigo) o il foglio della conta. Riconosco le bottiglie e stimo il livello di quelle aperte a decimi: controlla e correggi prima di salvare. Non fotografare due volte lo stesso ripiano: le foto si sommano.', 'Fotografa il bar', ''],
+    drink: ['Ricette con l’AI', 'Fotografa la carta dei drink o il ricettario, oppure scrivi solo i nomi: per i classici propongo le dosi standard, collego gli ingredienti alle bottiglie del bar e calcolo il costo.', 'Fotografa la carta', 'Es. «Negroni, Espresso Martini, Paloma, Hugo» oppure «Spritz della casa: Aperol 6, prosecco 9, soda, 12 €»']
+  };
+  function aiInput(mode) {
+    var t = AIT[mode];
+    K.sheet('<small class="sp-k">Con l’AI</small><h3 class="fd sp-h">' + t[0] + '</h3><p class="hint">' + t[1] + '</p>' +
+      '<div class="pr-impb"><button class="btn pri" id="aF">' + IX.camera + t[2] + '</button><input type="file" id="aFile" accept="image/*" multiple hidden></div>' +
+      (t[3] ? '<textarea id="aT" rows="5" class="pr-ta" placeholder="' + esc(t[3]) + '"></textarea><div class="row sp-acts"><button class="btn" id="aGo">' + IX.spark + 'Leggi il testo</button></div>' : ''),
+    function (sh) {
+      var f = q(sh, '#aFile');
+      q(sh, '#aF').onclick = function () { f.value = ''; f.click(); };
+      f.onchange = function () { var l = Array.prototype.slice.call(f.files || [], 0, mode === 'bar_conta' ? 8 : 6); if (l.length) aiLeggi(mode, l, q(sh, '#aT') ? q(sh, '#aT').value.trim() : ''); };
+      if (q(sh, '#aGo')) q(sh, '#aGo').onclick = function () { var x = q(sh, '#aT').value.trim(); if (x.length < 2) { q(sh, '#aT').focus(); return; } aiLeggi(mode, [], x); };
+    });
+  }
+  function aiLeggi(mode, files, testo) {
+    var t = AIT[mode], w = K.sheet('<small class="sp-k">' + t[0] + '</small><h3 class="fd sp-h">Leggo…</h3><div class="sp-rc-wait"><span class="spin"></span><p>' + (mode === 'bar_conta' ? 'Guardo le bottiglie, una foto alla volta' : mode === 'drink' ? 'Ricette, dosi e bottiglie del bar' : 'Prodotti, quantità e costi') + ': qualche secondo</p></div>');
+    Promise.all(files.map(function (x) { return K.riduci(x, mode === 'bar_conta' ? 1600 : undefined); })).then(function (imgs) {
+      return K.ai({ mode: mode, images: imgs, text: testo || '', nomi: { bottiglie: nomiBar(mode !== 'drink'), bicchieri: S.bic.filter(function (g) { return g.tipo !== 'attrezzo'; }).map(function (g) { return g.nome; }), drink: S.dr.map(function (d) { return d.nome; }) } });
+    }).then(function (j) {
+      if (!K.$('sheet')) return;
+      if (mode === 'bar_doc') revDoc(j.documento || {}, j.ocr || ''); else if (mode === 'bar_conta') revConta(j.righe || []); else revDrink(j.drink || [], j.ocr || '');
+    }).catch(function (e) { if (K.$('sheet') !== w) return; q(w, '.sh-body').innerHTML = '<small class="sp-k">' + t[0] + '</small><h3 class="fd sp-h">Non ci sono riuscito</h3><div class="notice bad">' + esc(e.message || String(e)) + '</div><p class="hint">Puoi sempre farlo a mano.</p>'; });
+  }
+  function selB(k, sel, nuova) {
+    return '<select data-k="' + k + '" aria-label="Bottiglia">' + (nuova ? '<option value="nuova"' + (sel === 'nuova' ? ' selected' : '') + '>+ ' + nuova + '</option>' : '<option value="">— non è del bar —</option>') +
+      CAT.map(function (c) { var g = S.bt.filter(function (b) { return b.categoria === c[0]; }); return g.length ? '<optgroup label="' + c[1] + '">' + g.map(function (b) { return '<option value="' + b.id + '"' + (b.id === sel ? ' selected' : '') + '>' + esc(b.nome) + (b.misura === 'cl' && +b.formato !== 70 ? ' · ' + n2(+b.formato) + ' cl' : '') + '</option>'; }).join('') + '</optgroup>' : ''; }).join('') + '</select>';
+  }
+  function bindR(sh, R, after) {
+    sh.addEventListener('change', function (e) { var k = e.target && e.target.dataset && e.target.dataset.k; if (!k) return; var p = k.split('.'), o = R[+p[0]]; if (p.length === 4) o = o[p[1]][+p[2]]; o[p[p.length - 1]] = e.target.type === 'checkbox' ? e.target.checked : e.target.value; if (after) after(p[p.length - 1], e.target, o); });
+  }
+  // la fattura (o il listino): righe abbinate, quantità, costo con la differenza; quanto cambiano i drink
+  function revDoc(d, ocr) {
+    var R = (d.righe || []).filter(function (r) { return r && r.nome; }).map(function (r) {
+      var b = trovaB(r.nome, r.marca, r.formato_cl), pr = r.prezzo != null && !isNaN(+r.prezzo) ? Math.round(+r.prezzo * 100) / 100 : null;
+      return { nome: pulito(r.nome), marca: r.marca || '', categoria: CCOL[r.categoria] ? r.categoria : 'altro', misura: r.misura === 'pz' ? 'pz' : 'cl', formato: +r.formato_cl || (r.misura === 'pz' ? 33 : 70), qta: r.qta == null ? '' : Math.max(0, Math.round(+r.qta)), costo: pr == null ? '' : String(pr).replace('.', ','), b: b ? b.id : 'nuova', on: true };
+    });
+    var modo = d.tipo === 'listino' || (R.length && R.every(function (r) { return r.qta === '' || +r.qta === 0; })) ? 'costi' : 'carica';
+    var nota = [d.tipo === 'listino' ? 'Listino' : d.tipo === 'ddt' ? 'DDT' : 'Fattura', d.numero, d.fornitore ? '— ' + d.fornitore : ''].filter(Boolean).join(' ');
+    K.closeSheet(true);
+    K.sheet('', function (sh) {
+      function impatto() {
+        var cambi = {}; R.forEach(function (r) { var c = K.num(r.costo); if (r.on && r.b && r.b !== 'nuova' && c != null && bott(r.b) && c !== +bott(r.b).costo) cambi[r.b] = c; });
+        var ids = Object.keys(cambi); if (!ids.length) return '';
+        var old = {}; ids.forEach(function (id) { old[id] = bott(id).costo; bott(id).costo = cambi[id]; });
+        var nuovi = {}; S.dr.forEach(function (x) { nuovi[x.id] = pct(x); });
+        ids.forEach(function (id) { bott(id).costo = old[id]; });
+        var tocca = S.dr.filter(function (x) { return x.in_carta && nuovi[x.id] != null && nuovi[x.id] !== pct(x); });
+        return '<div class="ba-imp"><b>' + ids.length + (ids.length === 1 ? ' costo cambia' : ' costi cambiano') + '</b>' + (tocca.length ? '<span>' + tocca.slice(0, 6).map(function (x) { return esc(x.nome) + ' ' + pct(x) + '% → <i class="ba-fc ' + pctCls(nuovi[x.id]) + '">' + nuovi[x.id] + '%</i>'; }).join(' · ') + (tocca.length > 6 ? ' · …' : '') + '</span>' : '<span>nessun drink in carta cambia costo</span>') + '</div>';
+      }
+      function riga(r, i) {
+        var b = r.b && r.b !== 'nuova' ? bott(r.b) : null, c = K.num(r.costo), dl = b && b.costo != null && c != null && +b.costo > 0 ? Math.round((c - b.costo) / b.costo * 1000) / 10 : null;
+        return '<div class="sp-rc-r ba-dr' + (r.on ? '' : ' off') + '" data-i="' + i + '"><input type="checkbox" data-k="' + i + '.on"' + (r.on ? ' checked' : '') + ' aria-label="Usa"><div class="ba-drm"><small>Letto: ' + esc([r.nome, r.marca && r.marca !== r.nome ? r.marca : '', r.misura === 'cl' ? n2(r.formato) + ' cl' : 'a pezzi'].filter(Boolean).join(' · ')) + '</small>' +
+          selB(i + '.b', r.b, 'nuova bottiglia nel bar') +
+          (r.b === 'nuova' ? '<div class="ba-new"><select data-k="' + i + '.categoria">' + CAT.map(function (x) { return '<option value="' + x[0] + '"' + (x[0] === r.categoria ? ' selected' : '') + '>' + x[1] + '</option>'; }).join('') + '</select><select data-k="' + i + '.misura"><option value="cl"' + (r.misura === 'cl' ? ' selected' : '') + '>a dosi</option><option value="pz"' + (r.misura === 'pz' ? ' selected' : '') + '>a pezzi</option></select>' + (r.misura === 'cl' ? '<label class="ba-iq"><input data-k="' + i + '.formato" inputmode="decimal" value="' + n2(r.formato) + '"><small>cl</small></label>' : '') + '</div>' : '') +
+          '<div class="ba-drn">' + (modo === 'carica' ? '<label class="ba-iq"><input data-k="' + i + '.qta" inputmode="numeric" value="' + r.qta + '"><small>' + ((b ? b.misura : r.misura) === 'pz' ? 'pz' : 'bt') + '</small></label>' : '') +
+          '<label class="ba-iq"><input data-k="' + i + '.costo" inputmode="decimal" value="' + esc(r.costo) + '" placeholder="€"><small>€ l’uno</small></label>' +
+          (b && b.costo != null ? '<small class="ba-was">era ' + K.eur(b.costo) + (dl ? ' <em class="ba-dlt ' + (dl > 0 ? 'up' : 'down') + '">' + (dl > 0 ? '+' : '') + String(dl).replace('.', ',') + '%</em>' : '') + '</small>' : '') + '</div></div></div>';
+      }
+      function paint() {
+        q(sh, '.sh-body').innerHTML = '<small class="sp-k">' + esc(nota || 'Documento') + (d.data ? ' · ' + esc(d.data) : '') + '</small><h3 class="fd sp-h">' + (R.length ? R.length + (R.length === 1 ? ' prodotto letto' : ' prodotti letti') : 'Nessun prodotto trovato') + '</h3>' +
+          (R.length ? K.seg('aM', modo, [['carica', 'Carica e aggiorna i costi'], ['costi', 'Solo i costi']]) + '<div id="aImp">' + impatto() + '</div>' + R.map(riga).join('') : '<p class="hint">Rifai la foto più vicina e dritta, o incolla le righe.</p>') +
+          (ocr ? '<details class="sp-rc-ocr"><summary>Testo letto</summary><pre>' + esc(ocr) + '</pre></details>' : '');
+        if (R.length) K.bindSeg(sh, 'aM', function (v) { modo = v; paint(); });
+        var f = q(sh, '.sh-foot'); f.hidden = !R.length; foot(f);
+      }
+      function foot(f) {
+        var l = R.filter(function (r) { return r.on; }), n = l.filter(function (r) { return modo === 'costi' ? K.num(r.costo) != null : Math.round(+r.qta) > 0 || K.num(r.costo) != null; }).length;
+        f.innerHTML = '<div class="sp-ft"><button class="btn" id="aNo">Lascia stare</button><button class="btn pri" id="aOk"' + (n ? '' : ' disabled') + '>' + IC.check + (modo === 'costi' ? 'Aggiorna ' + n + (n === 1 ? ' costo' : ' costi') : 'Carica ' + n + (n === 1 ? ' riga' : ' righe')) + '</button></div>';
+        q(f, '#aNo').onclick = function () { K.closeSheet(); };
+        q(f, '#aOk').onclick = salva;
+      }
+      function salva() {
+        var l = R.filter(function (r) { return r.on; }), st = { nuove: 0, pezzi: 0, costi: 0, ko: [] }; this.disabled = true;
+        l.reduce(function (p, r) {
+          return p.then(function () {
+            var c = K.num(r.costo), qn = modo === 'carica' ? Math.max(0, Math.round(+r.qta || 0)) : 0;
+            if (r.b === 'nuova') {
+              var body = { id: K.uuid(), owner_id: S.ws, nome: r.nome, marca: r.marca || null, categoria: r.categoria, misura: r.misura, formato: r.misura === 'pz' ? (+r.formato || 33) : (K.num(String(r.formato)) || 70), dose: r.categoria === 'vino' ? 9 : 4, costo: c, fornitore: d.fornitore || null, in_carta: false };
+              return K.rawRest('ba_bottiglie', { method: 'POST', headers: { Prefer: 'return=minimal' }, body: body }).then(function () { st.nuove++; if (qn) { st.pezzi += qn; return K.rpc('ba_muovi', { p_bott: body.id, p_tipo: 'carico', p_qta: qn, p_nota: nota }); } });
+            }
+            var b = bott(r.b); if (!b) return;
+            var pr = Promise.resolve();
+            if (c != null && c !== +b.costo) { if (b.costo == null) pr = K.patch('ba_bottiglie', b.id, { costo: c }); else pr = K.rpc('ba_costo', { p_bott: b.id, p_costo: c, p_nota: nota }); st.costi++; }
+            if (!b.fornitore && d.fornitore) { var p0 = pr; pr = p0.then(function () { return K.patch('ba_bottiglie', b.id, { fornitore: d.fornitore }); }); }
+            return pr.then(function () { if (qn) { st.pezzi += qn; return K.rpc('ba_muovi', { p_bott: b.id, p_tipo: 'carico', p_qta: qn, p_nota: nota }); } });
+          }).catch(function (e) { st.ko.push(r.nome + ': ' + K.errText(e)); });
+        }, Promise.resolve()).then(sync).then(function () {
+          K.closeSheet();
+          K.toast([st.pezzi ? '+' + st.pezzi + ' tra bottiglie e pezzi' : '', st.costi ? st.costi + (st.costi === 1 ? ' costo aggiornato' : ' costi aggiornati') : '', st.nuove ? st.nuove + (st.nuove === 1 ? ' bottiglia nuova' : ' bottiglie nuove') : ''].filter(Boolean).join(' · ') + (st.ko.length ? ' · da sistemare: ' + st.ko.join('; ') : '') || 'Niente da fare', !!st.ko.length);
+          return K.reload();
+        });
+      }
+      bindR(sh, R, function (k) { if (k === 'b' || k === 'misura') paint(); else if (k === 'costo' || k === 'on') { var x = q(sh, '#aImp'); if (x) x.innerHTML = impatto(); qa(sh, '.ba-dr').forEach(function (el) { var r = R[+el.dataset.i]; el.classList.toggle('off', !r.on); }); foot(q(sh, '.sh-foot')); } else foot(q(sh, '.sh-foot')); });
+      paint();
+    }, { tall: true });
+  }
+  // la conta da foto: per ogni bottiglia riconosciuta, quello che ho visto contro quello che c'è; si salvano le differenze
+  function revConta(righe) {
+    var R = righe.filter(function (r) { return r && r.nome; }).map(function (r) {
+      var b = trovaB(r.nome); return { nome: pulito(r.nome), b: b ? b.id : '', piene: Math.max(0, Math.round(+r.piene || 0)), liv: r.livello == null ? 0 : Math.max(0, Math.min(9, Math.round(+r.livello))), cert: r.certezza || 'media', on: !!b };
+    });
+    K.closeSheet(true);
+    K.sheet('', function (sh) {
+      function diff(r) { var b = bott(r.b); return b && (+r.piene !== (+b.piene || 0) || (b.misura === 'cl' && +r.liv !== Math.round((+b.aperta || 0) * 10))); }
+      function paint() {
+        var visti = R.filter(function (r) { return r.b; }).length;
+        q(sh, '.sh-body').innerHTML = '<small class="sp-k">Conta da foto</small><h3 class="fd sp-h">' + (R.length ? R.length + (R.length === 1 ? ' bottiglia vista' : ' bottiglie viste') : 'Non vedo bottiglie') + '</h3>' +
+          (R.length ? '<p class="hint">' + visti + ' abbinate al bar. Controlla soprattutto i livelli e le righe «da controllare»; le bottiglie che non sono nelle foto restano come sono.</p>' : '<p class="hint">Fotografa un ripiano alla volta, con le etichette verso di te e una buona luce.</p>') +
+          R.map(function (r, i) {
+            var b = bott(r.b), cl = !b || b.misura === 'cl';
+            return '<div class="sp-rc-r ba-cr' + (diff(r) ? ' chg' : '') + '"><input type="checkbox" data-k="' + i + '.on"' + (r.on ? ' checked' : '') + ' aria-label="Usa"><div class="ba-drm"><small>Visto: ' + esc(r.nome) + (r.cert === 'bassa' ? ' · <em class="amb">da controllare</em>' : '') + '</small>' + selB(i + '.b', r.b) +
+              '<div class="ba-drn"><label class="ba-iq"><input data-k="' + i + '.piene" inputmode="numeric" value="' + r.piene + '"><small>' + (cl ? 'piene' : 'pz') + '</small></label>' +
+              (cl ? '<select class="ba-cs" data-k="' + i + '.liv" aria-label="Aperta">' + [0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map(function (x) { return '<option value="' + x + '"' + (x === +r.liv ? ' selected' : '') + '>' + (x ? '+' + x * 10 + '%' : '+ 0') + '</option>'; }).join('') + '</select>' : '') +
+              (b ? '<small class="ba-was">ora ' + (+b.piene || 0) + (b.misura === 'cl' && +b.aperta ? ' + ' + Math.round(+b.aperta * 100) + '%' : '') + '</small>' : '') + '</div></div></div>';
+          }).join('');
+        var f = q(sh, '.sh-foot'), n = R.filter(function (r) { return r.on && diff(r); }).length; f.hidden = !R.length;
+        f.innerHTML = '<div class="sp-ft"><button class="btn" id="aNo">Lascia stare</button><button class="btn pri" id="aOk"' + (n ? '' : ' disabled') + '>' + IC.check + (n ? 'Salva ' + n + (n === 1 ? ' differenza' : ' differenze') : 'Nessuna differenza') + '</button></div>';
+        q(f, '#aNo').onclick = function () { K.closeSheet(); };
+        q(f, '#aOk').onclick = function () {
+          var l = R.filter(function (r) { return r.on && diff(r); }); this.disabled = true;
+          l.reduce(function (p, r) { return p.then(function () { return K.rpc('ba_muovi', { p_bott: r.b, p_tipo: 'inventario', p_qta: +r.piene, p_aperta: +r.liv / 10, p_nota: 'Conta da foto' }); }); }, Promise.resolve())
+            .then(function () { K.closeSheet(); K.toast('Conta da foto salvata · ' + l.length + (l.length === 1 ? ' bottiglia corretta' : ' bottiglie corrette')); return K.reload(); }).catch(K.fail);
+        };
+      }
+      bindR(sh, R, function (k, t, o) { if (k === 'b') o.on = !!o.b; paint(); });
+      paint();
+    }, { tall: true });
+  }
+  // le ricette lette o proposte: ingredienti collegati alle bottiglie, costo e costo %, nuove o aggiornate
+  function revDrink(list, ocr) {
+    var R = list.filter(function (x) { return x && x.nome; }).map(function (x) {
+      var ex = S.dr.filter(function (d) { return norm(d.nome) === norm(x.nome); })[0];
+      return { on: true, ex: ex ? ex.id : null, nome: x.nome, categoria: x.categoria || (ex ? ex.categoria : 'Cocktail'), prezzo: x.prezzo != null && !isNaN(+x.prezzo) ? String(x.prezzo).replace('.', ',') : (ex && ex.prezzo != null ? String(ex.prezzo).replace('.', ',') : ''),
+        ing: (x.ingredienti || []).filter(function (i) { return i && i.nome; }).map(function (i) { var b = trovaB(i.nome); return { b: b ? b.id : '', nome: b ? b.nome : pulito(i.nome), q: b && b.misura === 'pz' ? (+i.pz || 1) : i.cl != null && !isNaN(+i.cl) ? String(+i.cl).replace('.', ',') : (+i.pz ? +i.pz : '') }; }),
+        metodo: METODI.some(function (m) { return m[0] === x.metodo; }) ? x.metodo : null, bicchiere: x.bicchiere || null, ghiaccio: x.ghiaccio || null, guarnizione: x.guarnizione || null, racconto: x.racconto || null,
+        allergeni: (x.allergeni || []).filter(function (a) { return AL.indexOf(a) > -1; }), proposte: !!x.dosi_proposte };
+    });
+    function comeDrink(r) { return { prezzo: K.num(r.prezzo), ingredienti: r.ing.map(function (i) { var b = i.b ? bott(i.b) : null, o = { b: i.b || null, nome: i.nome }; if (b && b.misura === 'pz') o.pz = K.num(String(i.q)) || 1; else o.cl = K.num(String(i.q)); return o; }) }; }
+    K.closeSheet(true);
+    K.sheet('', function (sh) {
+      function paint() {
+        q(sh, '.sh-body').innerHTML = '<small class="sp-k">Ricette con l’AI</small><h3 class="fd sp-h">' + (R.length ? R.length + (R.length === 1 ? ' drink' : ' drink') : 'Nessun drink trovato') + '</h3>' +
+          (R.length ? '<p class="hint">Controlla dosi e bottiglie: gli ingredienti «senza scorta» non scaricano il bar. Le ricette con lo stesso nome di un drink che c’è già lo aggiornano.</p>' : '') +
+          R.map(function (r, i) {
+            var cd = comeDrink(r), c = costoDrink(cd), p = cd.prezzo > 0 && c.costo > 0 ? Math.round(c.costo / cd.prezzo * 100) : null;
+            return '<div class="ba-rd' + (r.on ? '' : ' off') + '"><div class="ba-rdh"><input type="checkbox" data-k="' + i + '.on"' + (r.on ? ' checked' : '') + ' aria-label="Usa"><input class="ba-rdn" data-k="' + i + '.nome" value="' + esc(r.nome) + '" aria-label="Nome">' +
+              '<label class="ba-iq"><input data-k="' + i + '.prezzo" inputmode="decimal" value="' + esc(r.prezzo) + '" placeholder="€"><small>€</small></label></div>' +
+              '<div class="ca-tags"><span>' + (r.ex ? 'aggiorna la ricetta' : 'nuovo') + '</span><span>' + esc(r.categoria) + '</span>' + (r.proposte ? '<span class="warn">dosi proposte: controllale</span>' : '') + (r.bicchiere ? '<span>' + esc(r.bicchiere) + '</span>' : '') +
+                '<span class="ba-fc ' + pctCls(p) + '">costo ' + K.eur(c.costo) + (p != null ? ' · ' + p + '%' : '') + '</span></div>' +
+              r.ing.map(function (x, j) { var b = x.b ? bott(x.b) : null; return '<div class="ba-rdi">' + selB(i + '.ing.' + j + '.b', x.b) + (!b ? '<span class="ba-rdx">' + esc(x.nome) + ' <small>senza scorta</small></span>' : '') + '<label class="ba-iq"><input data-k="' + i + '.ing.' + j + '.q" inputmode="decimal" value="' + esc(String(x.q)) + '"><small>' + (b && b.misura === 'pz' ? 'pz' : 'cl') + '</small></label></div>'; }).join('') + '</div>';
+          }).join('') + (ocr ? '<details class="sp-rc-ocr"><summary>Testo letto</summary><pre>' + esc(ocr) + '</pre></details>' : '');
+        var f = q(sh, '.sh-foot'), n = R.filter(function (r) { return r.on && String(r.nome).trim(); }).length; f.hidden = !R.length;
+        f.innerHTML = '<div class="sp-ft"><button class="btn" id="aNo">Lascia stare</button><button class="btn pri" id="aOk"' + (n ? '' : ' disabled') + '>' + IC.check + 'Salva ' + n + (n === 1 ? ' drink' : ' drink') + '</button></div>';
+        q(f, '#aNo').onclick = function () { K.closeSheet(); };
+        q(f, '#aOk').onclick = salva;
+      }
+      function salva() {
+        var l = R.filter(function (r) { return r.on && String(r.nome).trim(); }), nn = 0, na = 0, ko = []; this.disabled = true;
+        l.reduce(function (p, r) {
+          return p.then(function () {
+            var cd = comeDrink(r), body = { nome: String(r.nome).trim(), categoria: r.categoria, prezzo: cd.prezzo, ingredienti: cd.ingredienti, metodo: r.metodo, bicchiere: r.bicchiere, ghiaccio: r.ghiaccio, guarnizione: r.guarnizione, racconto: r.racconto, allergeni: r.allergeni };
+            if (r.ex) return K.rawRest('ba_drink?id=eq.' + r.ex, { method: 'PATCH', headers: { Prefer: 'return=minimal' }, body: body }).then(function () { na++; });
+            return K.rawRest('ba_drink', { method: 'POST', headers: { Prefer: 'return=minimal' }, body: Object.assign(body, { id: K.uuid(), owner_id: S.ws, in_carta: true, ordine: S.dr.length + nn + 1 }) }).then(function () { nn++; });
+          }).catch(function (e) { ko.push(r.nome + ': ' + K.errText(e)); });
+        }, Promise.resolve()).then(sync).then(function () {
+          K.closeSheet(); K.toast([nn ? nn + (nn === 1 ? ' drink nuovo' : ' drink nuovi') : '', na ? na + (na === 1 ? ' ricetta aggiornata' : ' ricette aggiornate') : ''].filter(Boolean).join(' · ') + (ko.length ? ' · da sistemare: ' + ko.join('; ') : '') + ' · nella carta del Servizio', !!ko.length); return K.reload();
+        });
+      }
+      bindR(sh, R, function (k) { if (k === 'b') { R.forEach(function (r) { r.ing.forEach(function (x) { var b = x.b ? bott(x.b) : null; if (b) { x.nome = b.nome; if (b.misura === 'pz' && !(+x.q >= 1)) x.q = 1; if (b.misura === 'cl' && !K.num(String(x.q))) x.q = String(+b.dose).replace('.', ','); } }); }); } paint(); });
+      paint();
     }, { tall: true });
   }
 
@@ -491,8 +713,8 @@
   K.badges = function () { K.badge('bar', S.bt.filter(sotto).length, true); K.badge('bicchieri', S.bic.filter(gLow).length, true); K.badge('drink', S.dr.filter(function (d) { return d.in_carta && finiti(d).length; }).length, true); };
   K.start({
     load: load, realtime: ['ba_bottiglie', 'ba_drink', 'ba_bicchieri'],
-    snapshot: function () { return { bt: S.bt, dr: S.dr, bic: S.bic, mov: S.mov, bmov: S.bmov, cons: S.cons, ven: S.ven, venB: S.venB }; },
-    restore: function (c) { if (c) { S.bt = c.bt || []; S.dr = c.dr || []; S.bic = c.bic || []; S.mov = c.mov || []; S.bmov = c.bmov || []; S.cons = c.cons || {}; S.ven = c.ven || {}; S.venB = c.venB || {}; } },
+    snapshot: function () { return { bt: S.bt, dr: S.dr, bic: S.bic, mov: S.mov, bmov: S.bmov, cons: S.cons, ven: S.ven, venB: S.venB, costi: S.costi }; },
+    restore: function (c) { if (c) { S.bt = c.bt || []; S.dr = c.dr || []; S.bic = c.bic || []; S.mov = c.mov || []; S.bmov = c.bmov || []; S.cons = c.cons || {}; S.ven = c.ven || {}; S.venB = c.venB || {}; S.costi = c.costi || {}; } },
     hasData: function () { return S.bt.length || S.dr.length; },
     views: { bar: viewBar, drink: viewDrink, bicchieri: viewBicchieri, movimenti: viewMov }
   });

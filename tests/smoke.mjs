@@ -28,6 +28,7 @@ async function page(path, opt = {}) {
   pg.on('dialog', (d) => d.accept());
   await pg.route('**/*', async (r) => {
     const u = r.request().url();
+    if (u.includes('/api/assist') && opt.aiModi) { const mo = (JSON.parse(r.request().postData() || '{}').mode) || ''; await new Promise((ok) => setTimeout(ok, 300)); return r.fulfill({ contentType: 'application/json', body: JSON.stringify(opt.aiModi[mo] || { error: 'modo ' + mo }) }); }
     if (u.includes('/api/assist') && (opt.ai || opt.recap)) { await new Promise((ok) => setTimeout(ok, 400)); return r.fulfill({ contentType: 'application/json', body: JSON.stringify(opt.ai || opt.recap) }); }
     if (u.includes('/api/')) return r.fulfill({ contentType: 'application/json', body: '{}' });
     if (u.endsWith('/config.js')) return r.fulfill({ contentType: 'application/javascript', body: '' });
@@ -640,6 +641,55 @@ await step('Bar: livello a decimi, dosi, conta, ordine, ricette con costo, drink
   if (errs.length) throw new Error(errs[0]);
   await ctx.close(); ok('Livello della bottiglia aperta con un tocco, dosi versate, conta, ordine per fornitore, costo in diretta, ricetta e drink nuovo nella carta del Servizio, carta del bar, bicchieri rotti col costo');
 });
+await step('Bar con l’AI: fattura che carica e aggiorna i costi, conta da foto, ricette lette e proposte, costi saliti', async () => {
+  const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
+  const { pg, errs, ctx } = await page('/bar/', { seed: 1, aiModi: {
+    bar_doc: { documento: { fornitore: 'Ghilardi Selezioni', numero: '1201', data: '2026-12-01', tipo: 'fattura', righe: [
+      { nome: 'GIN MARE 70CL', marca: 'Gin Mare', categoria: 'gin', misura: 'cl', formato_cl: 70, qta: 6, prezzo: 33.5 }, { nome: 'Campari', categoria: 'aperitivo', misura: 'cl', formato_cl: 100, qta: 6, prezzo: 15 },
+      { nome: 'Fever-Tree Mediterranean', marca: 'Fever-Tree', categoria: 'bibita', misura: 'pz', formato_cl: 20, qta: 24, prezzo: 1.15 }, { nome: 'Bombay Sapphire', marca: 'Bombay', categoria: 'gin', misura: 'cl', formato_cl: 100, qta: 2, prezzo: 24 }] }, ocr: 'GIN MARE 70CL | 6 | 33,50' },
+    bar_conta: { righe: [{ nome: 'Gin Mare', piene: 4, livello: 3, certezza: 'alta' }, { nome: 'Campari', piene: 1, livello: 5, certezza: 'bassa' }, { nome: 'Nardini Grappa', piene: 1, livello: null }], foto: 1 },
+    drink: { drink: [{ nome: 'Negroni', categoria: 'Cocktail', prezzo: 15, ingredienti: [{ nome: 'Tanqueray No. Ten', cl: 3 }, { nome: 'Campari', cl: 3 }, { nome: 'Vermouth del Professore Rosso', cl: 3 }], metodo: 'stir', bicchiere: 'Tumbler basso' },
+      { nome: 'Espresso Martini', categoria: 'Cocktail', prezzo: 14, ingredienti: [{ nome: 'Belvedere (vodka)', cl: 5 }, { nome: 'Liquore al caffè', cl: 2 }, { nome: 'Caffè espresso', cl: 3 }], metodo: 'shake', bicchiere: 'Coppa', dosi_proposte: true, allergeni: [] }] } } });
+  await pg.click('#bAi'); await pg.waitForTimeout(300); await pg.click('#aDoc'); await pg.waitForTimeout(300);
+  await pg.fill('#aT', 'gin mare 6 bt'); await pg.click('#aGo'); await pg.waitForTimeout(1000);
+  let t = await pg.textContent('#sheet');
+  if (!/4 prodotti letti/.test(t) || !/era € 32/.test(t) || !/Negroni \d+% →/.test(t)) throw new Error('revisione fattura: ' + t.slice(0, 400));
+  const sel = await pg.$$eval('#sheet .ba-dr select[data-k$=".b"]', (l) => l.map((x) => x.options[x.selectedIndex].text));
+  if (sel[0] !== 'Gin Mare' || sel[1].indexOf('Campari') !== 0 || !/nuova/.test(sel[2]) || !/nuova/.test(sel[3])) throw new Error('abbinamenti: ' + sel.join(' | '));
+  await shot(pg, '51-bar-fattura');
+  await pg.click('#aOk'); await pg.waitForTimeout(1500);
+  let db = await pg.evaluate(() => JSON.parse(sessionStorage.getItem('__mockdb')));
+  const gm = db.ba_bottiglie.find((b) => b.nome === 'Gin Mare'), bs = db.ba_bottiglie.find((b) => b.nome === 'Bombay Sapphire'), ft = db.ba_bottiglie.find((b) => b.nome === 'Fever-Tree Mediterranean');
+  if (gm.piene !== 9 || gm.costo !== 33.5 || !db.ba_movimenti.some((m) => m.tipo === 'costo' && m.nota === 'Fattura 1201 — Ghilardi Selezioni')) throw new Error('Gin Mare caricato e costo: ' + JSON.stringify(gm));
+  if (!bs || +bs.formato !== 100 || bs.piene !== 2 || !ft || ft.misura !== 'pz' || ft.piene !== 24 || +ft.costo !== 1.15) throw new Error('bottiglie nuove: ' + JSON.stringify([bs, ft]));
+  await pg.click('#bAi'); await pg.waitForTimeout(300); await pg.click('#aCon'); await pg.waitForTimeout(300);
+  await pg.setInputFiles('#aFile', { name: 'scaffale.png', mimeType: 'image/png', buffer: PNG }); await pg.waitForTimeout(1300);
+  t = await pg.textContent('#sheet');
+  if (!/3 bottiglie viste/.test(t) || !/da controllare/.test(t)) throw new Error('conta da foto: ' + t.slice(0, 300));
+  if (await pg.isChecked('#sheet [data-k="2.on"]')) throw new Error('la grappa non è del bar: non va spuntata');
+  await shot(pg, '52-bar-conta-foto');
+  await pg.click('#aOk'); await pg.waitForTimeout(1200);
+  db = await pg.evaluate(() => JSON.parse(sessionStorage.getItem('__mockdb')));
+  const g2 = db.ba_bottiglie.find((b) => b.nome === 'Gin Mare'), c2 = db.ba_bottiglie.find((b) => b.nome === 'Campari');
+  if (g2.piene !== 4 || Math.abs(g2.aperta - 0.3) > 0.001 || c2.piene !== 1 || Math.abs(c2.aperta - 0.5) > 0.001) throw new Error('conta salvata: ' + JSON.stringify([g2, c2]));
+  await pg.click('.ba-v:has-text("Gin Mare") .ca-ci'); await pg.waitForTimeout(400);
+  if (!/\+4,7% dal/.test(await pg.textContent('#sheet'))) throw new Error('il costo cambiato nella scheda');
+  await pg.keyboard.press('Escape'); await pg.waitForTimeout(300);
+  await pg.click('.tabbar [data-t="drink"]'); await pg.waitForTimeout(400);
+  if (!/Campari/.test(await pg.textContent('.ba-up')) || !(await pg.$('.ba-up [data-dr]'))) throw new Error('costi saliti');
+  await pg.click('#dAi'); await pg.waitForTimeout(300); await pg.fill('#aT', 'Negroni, Espresso Martini'); await pg.click('#aGo'); await pg.waitForTimeout(1000);
+  t = await pg.textContent('#sheet');
+  if (!/aggiorna la ricetta/.test(t) || !/dosi proposte/.test(t) || !/senza scorta/.test(t)) throw new Error('revisione ricette: ' + t.slice(0, 300));
+  await shot(pg, '53-bar-ricette-ai');
+  await pg.click('#aOk'); await pg.waitForTimeout(1300);
+  db = await pg.evaluate(() => JSON.parse(sessionStorage.getItem('__mockdb')));
+  const ng = db.ba_drink.filter((d) => d.nome === 'Negroni'), em = db.ba_drink.find((d) => d.nome === 'Espresso Martini');
+  const bel = db.ba_bottiglie.find((b) => b.nome === 'Belvedere');
+  if (ng.length !== 1 || +ng[0].prezzo !== 15 || !em || em.ingredienti[0].b !== bel.id || em.ingredienti[0].cl !== 5 || em.ingredienti[1].b || !db.sv_carta.some((c) => c.bar_drink_id === em.id)) throw new Error('ricette salvate: ' + JSON.stringify(em));
+  await shot(pg, '54-bar-costi', true);
+  if (errs.length) throw new Error(errs[0]);
+  await ctx.close(); ok('Fattura letta: abbinamenti, costi con la differenza e i drink che cambiano, carico, bottiglie nuove; conta da foto con livelli; ricette aggiornate e nuove con le dosi proposte; costi saliti in evidenza');
+});
 await step('Bar: il commis vede e versa, non cambia ricette e prezzi', async () => {
   const { pg, errs, ctx } = await page('/bar/', { seed: 1, role: 'commis' });
   if (await pg.$('#bAdd') || await pg.$('#ordB')) throw new Error('il commis può modificare');
@@ -765,6 +815,9 @@ await step('Ospitalità: il commis vede, segna la colazione e prende il room din
 });
 await step('Servizio: il conto del tavolo va in camera, cena inclusa e bevande sul conto', async () => {
   const { pg, errs, ctx } = await page('/servizio/', { seed: 1, init: () => { localStorage.setItem('wl_core_mods:u1', JSON.stringify({ servizio: true, prenotazioni: true, cantina: true, briefing: true, bar: true, ospitalita: true })); } });
+  // il tavolo è una cena (aperto alle 20:30, ieri se adesso è prima): la cena inclusa vale per quel giorno
+  await pg.evaluate(() => { const db = JSON.parse(sessionStorage.getItem('__mockdb')); const s = db.sv_sedute.find((x) => x.tavolo_num === 'D3' && x.stato !== 'chiuso'); const d = new Date(); d.setHours(20, 30, 0, 0); if (d > new Date()) d.setDate(d.getDate() - 1); s.aperta_il = d.toISOString(); sessionStorage.setItem('__mockdb', JSON.stringify(db)); });
+  await pg.reload(); await pg.waitForTimeout(1500);
   await pg.click('.sp-t:has-text("D3")'); await pg.waitForTimeout(500);
   if (!(await pg.$('#sheet'))) throw new Error('tavolo D3 non aperto');
   await pg.click('#more'); await pg.waitForTimeout(300); await pg.click('#aCh'); await pg.waitForTimeout(400);

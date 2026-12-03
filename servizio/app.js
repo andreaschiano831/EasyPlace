@@ -810,7 +810,9 @@
   /* ── il conto in camera (modulo Ospitalità): l'ospite in casa, la cena inclusa nel pacchetto, il resto sul conto della camera ── */
   function osOn() { var m = lsGet('wl_core_mods:' + S.ws); return !!(m && m.ospitalita === true); }
   function camSheet(s, t, dovuto) {
-    var g = oggiKey(), pr = new Date().getHours() < 16 ? 'pranzo' : 'cena';
+    // il pasto e il giorno sono quelli dell'apertura del tavolo (una cena chiusa dopo mezzanotte resta la cena di ieri)
+    var ap = s.aperta_il ? new Date(s.aperta_il) : new Date(), p2 = function (n) { return (n < 10 ? '0' : '') + n; };
+    var g = ap.getFullYear() + '-' + p2(ap.getMonth() + 1) + '-' + p2(ap.getDate()), pr = ap.getHours() < 16 ? 'pranzo' : 'cena';
     var bev = Math.round(righeDi(s).filter(function (r) { return +r.portata === 0; }).reduce(function (a, r) { return a + r.qta * (+r.prezzo || 0); }, 0) * 100) / 100;
     sheet('<small class="sp-k">Tavolo ' + esc(t.num) + ' · ' + eur(dovuto) + '</small><h3 class="fd sp-h">Addebita in camera</h3><div class="sp-rc-wait"><span class="spin"></span><p>Cerco gli ospiti in casa…</p></div>', function (sh) {
       rpc('os_in_casa', { p_owner: S.ws, p_giorno: g }).then(function (l) {

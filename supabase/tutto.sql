@@ -1503,7 +1503,7 @@ notify pgrst, 'reload schema';
 --
 --  ba_bottiglie  distillati, liquori, vermouth, birre, bibite: bottiglie piene e livello di quella aperta
 --  ba_drink      la drink list con le ricette (dosi in cl), metodo, bicchiere, guarnizione, prezzo
---  ba_movimenti  carichi, vendite (anche dalle comande e dal room dining), rotture, omaggi, uso interno, conte
+--  ba_movimenti  carichi, vendite (anche dalle comande e dal room dining), rotture, omaggi, uso interno, conte, cambi di costo
 --  ba_bicchieri  bicchieri e attrezzi del bar, con rotture e conte (ba_bic_mov)
 --  Collegamenti: drink e bottiglie «in carta» vanno nella carta del Servizio (sv_carta.bar_drink_id / bar_bott_id);
 --  un drink in comanda scarica le sue dosi dalle bottiglie (e tornano se la riga si toglie);
@@ -1582,6 +1582,11 @@ create table if not exists public.ba_movimenti (
   by_user     uuid default auth.uid(),
   demo        boolean not null default false
 );
+-- v2: la storia dei costi (ogni volta che il costo di una bottiglia cambia: da una fattura, da un listino o a mano)
+alter table public.ba_movimenti add column if not exists costo_prima numeric(10,2);
+alter table public.ba_movimenti add column if not exists costo_dopo numeric(10,2);
+alter table public.ba_movimenti drop constraint if exists ba_movimenti_tipo_check;
+alter table public.ba_movimenti add constraint ba_movimenti_tipo_check check (tipo in ('carico','vendita','rottura','omaggio','uso','inventario','costo'));
 create index if not exists ba_mov_bott on public.ba_movimenti(bottiglia_id, at desc);
 create index if not exists ba_mov_owner on public.ba_movimenti(owner_id, at desc);
 create index if not exists ba_mov_riga on public.ba_movimenti(riga_id);
@@ -1680,6 +1685,32 @@ begin
 end $$;
 revoke all on function public.ba_muovi(uuid, text, numeric, numeric, text, uuid, text, boolean, numeric) from public;
 grant execute on function public.ba_muovi(uuid, text, numeric, numeric, text, uuid, text, boolean, numeric) to authenticated;
+
+-- il costo cambia: resta nella storia (prima e dopo), così si vede quanto sono saliti i costi e quali drink toccano
+create or replace function public.ba_costo_storia() returns trigger language plpgsql security definer set search_path = public as $$
+begin
+  insert into public.ba_movimenti(owner_id, bottiglia_id, tipo, delta, costo_prima, costo_dopo, nota, by_user)
+  values (new.owner_id, new.id, 'costo', 0, old.costo, new.costo, null, auth.uid());
+  return new;
+end $$;
+drop trigger if exists ba_costo_storia on public.ba_bottiglie;
+create trigger ba_costo_storia after update of costo on public.ba_bottiglie for each row
+  when (old.costo is distinct from new.costo and old.costo is not null and new.costo is not null) execute function public.ba_costo_storia();
+
+-- costo nuovo da una fattura o da un listino, con il riferimento del documento nella storia
+create or replace function public.ba_costo(p_bott uuid, p_costo numeric, p_nota text default null)
+returns public.ba_bottiglie language plpgsql security definer set search_path = public as $$
+declare b public.ba_bottiglie;
+begin
+  select * into b from public.ba_bottiglie where id = p_bott;
+  if b.id is null or not public.ba_puo(b.owner_id) then raise exception 'Costi del bar: barman, sommelier, maître e admin'; end if;
+  if p_costo is null or p_costo < 0 then raise exception 'Costo non valido'; end if;
+  update public.ba_bottiglie set costo = round(p_costo, 2) where id = b.id returning * into b;
+  update public.ba_movimenti set nota = nullif(trim(p_nota), '') where id = (select id from public.ba_movimenti where bottiglia_id = b.id and tipo = 'costo' order by at desc limit 1) and at > now() - interval '5 seconds';
+  return b;
+end $$;
+revoke all on function public.ba_costo(uuid, numeric, text) from public;
+grant execute on function public.ba_costo(uuid, numeric, text) to authenticated;
 
 -- annulla i movimenti fatti da una riga di comanda (o da un ordine in camera): le dosi tornano nelle bottiglie
 create or replace function public.ba_annulla(p_riga uuid)
@@ -1836,7 +1867,10 @@ returns jsonb language sql stable security invoker set search_path = public as $
       from public.sv_righe r join public.sv_carta c on c.id = r.carta_id
       where r.owner_id = p_owner and r.created_at > now() - interval '30 days' and (c.bar_drink_id is not null or c.bar_bott_id is not null)
       group by c.bar_drink_id, c.bar_bott_id) q), '[]'::jsonb),
-    'bic_mov', coalesce((select jsonb_agg(m order by m.at desc) from (select * from public.ba_bic_mov where owner_id = p_owner and at > now() - interval '60 days' order by at desc limit 200) m), '[]'::jsonb)
+    'bic_mov', coalesce((select jsonb_agg(m order by m.at desc) from (select * from public.ba_bic_mov where owner_id = p_owner and at > now() - interval '60 days' order by at desc limit 200) m), '[]'::jsonb),
+    -- l'ultimo cambio di costo di ogni bottiglia nell'ultimo anno
+    'costi', coalesce((select jsonb_agg(x) from (select distinct on (bottiglia_id) jsonb_build_object('bottiglia_id', bottiglia_id, 'at', at, 'prima', costo_prima, 'dopo', costo_dopo) x
+      from public.ba_movimenti where owner_id = p_owner and tipo = 'costo' and at > now() - interval '365 days' order by bottiglia_id, at desc) q), '[]'::jsonb)
   );
 $$;
 revoke all on function public.ba_stato(uuid) from public;
@@ -1854,13 +1888,13 @@ begin
   delete from public.ba_bicchieri where owner_id = p_owner and demo;
   if p_togli then return 0; end if;
   insert into public.ba_bottiglie(owner_id, nome, marca, categoria, misura, formato, piene, aperta, dose, minimo, obiettivo, costo, prezzo, in_carta, fornitore, posizione, demo) values
-    (p_owner, 'Gin Mare', 'Gin Mare', 'gin', 'cl', 70, 3, 0.6, 5, 2, 6, 32, 14, true, 'Ghilardi Selezioni', 'Bancone', true),
+    (p_owner, 'Gin Mare', 'Gin Mare', 'gin', 'cl', 70, 3, 0.6, 5, 2, 6, 29, 14, true, 'Ghilardi Selezioni', 'Bancone', true),
     (p_owner, 'Tanqueray No. Ten', 'Tanqueray', 'gin', 'cl', 70, 2, 0.3, 4, 2, 5, 30, 13, false, 'Ghilardi Selezioni', 'Bancone', true),
     (p_owner, 'Malfy Gin Limone', 'Malfy', 'gin', 'cl', 70, 1, 0.2, 5, 2, 4, 27, 13, true, 'Ghilardi Selezioni', 'Retro', true),
     (p_owner, 'Belvedere', 'Belvedere', 'vodka', 'cl', 70, 2, 0.5, 4, 1, 3, 28, 12, false, 'Ghilardi Selezioni', 'Bancone', true),
     (p_owner, 'Diplomático Reserva Exclusiva', 'Diplomático', 'rum', 'cl', 70, 2, 0.8, 4, 1, 3, 33, 12, true, 'Ghilardi Selezioni', 'Retro', true),
     (p_owner, 'Lagavulin 16', 'Lagavulin', 'whisky', 'cl', 70, 1, 0.4, 4, 1, 2, 62, 18, true, 'Ghilardi Selezioni', 'Retro', true),
-    (p_owner, 'Campari', 'Campari', 'aperitivo', 'cl', 100, 4, 0.5, 3, 2, 6, 14, null, false, 'Cash & Carry', 'Bancone', true),
+    (p_owner, 'Campari', 'Campari', 'aperitivo', 'cl', 100, 4, 0.5, 3, 2, 6, 13, null, false, 'Cash & Carry', 'Bancone', true),
     (p_owner, 'Aperol', 'Aperol', 'aperitivo', 'cl', 100, 2, 0.2, 6, 3, 8, 12, null, false, 'Cash & Carry', 'Bancone', true),
     (p_owner, 'Vermouth del Professore Rosso', 'Del Professore', 'vermouth', 'cl', 75, 3, 0.7, 3, 1, 4, 18, null, false, 'Ghilardi Selezioni', 'Frigo bar', true),
     (p_owner, 'Limoncello di Amalfi', 'Pallini', 'liquore', 'cl', 70, 6, 0.5, 4, 3, 10, 12, 6, true, 'Distilleria locale', 'Frigo bar', true),
@@ -1896,6 +1930,9 @@ begin
     (p_owner, 'Bicchierino da shot', 'shot', 24, 12, 3, 'Retro', true),
     (p_owner, 'Jigger 25/50', 'attrezzo', 4, 3, 9, 'Bancone', true),
     (p_owner, 'Shaker Boston', 'attrezzo', 3, 2, 22, 'Bancone', true);
+  -- due costi saliti con l'ultima fattura (la storia dei costi li registra)
+  update public.ba_bottiglie set costo = case nome when 'Gin Mare' then 32 when 'Campari' then 14 end where owner_id = p_owner and demo and nome in ('Gin Mare','Campari');
+  update public.ba_movimenti set at = now() - interval '12 days', demo = true, nota = 'Fattura 1184 — Ghilardi Selezioni' where owner_id = p_owner and tipo = 'costo' and bottiglia_id in (select id from public.ba_bottiglie where owner_id = p_owner and demo);
   -- un po' di storia: dosi versate negli ultimi giorni e due bicchieri rotti
   insert into public.ba_movimenti(owner_id, bottiglia_id, at, tipo, delta, cl, valore, drink, nota, demo)
     select p_owner, b.id, now() - (g2 || ' days')::interval - interval '3 hours', 'vendita', -round(b.dose * 3 / b.formato, 3), b.dose * 3, round(b.costo * b.dose * 3 / b.formato, 2), null, 'Servizio', true
@@ -1922,7 +1959,7 @@ do $$ declare t text; begin
   end if;
 end $$;
 
-insert into public.sala_schema(file, versione) values ('bar', 1) on conflict (file) do update set versione = excluded.versione, at = now();
+insert into public.sala_schema(file, versione) values ('bar', 2) on conflict (file) do update set versione = excluded.versione, at = now();
 notify pgrst, 'reload schema';
 
 
