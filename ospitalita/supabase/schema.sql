@@ -183,6 +183,37 @@ drop policy if exists u_sel on public.os_uso; drop policy if exists a_sel on pub
 create policy u_sel on public.os_uso for select to authenticated using ((owner_id = any ((select public.wl_sale(1))::uuid[])));
 create policy a_sel on public.os_addebiti for select to authenticated using ((owner_id = any ((select public.wl_sale(1))::uuid[])));
 create policy o_sel on public.os_ordini for select to authenticated using ((owner_id = any ((select public.wl_sale(1))::uuid[])));
+-- v2: non disturbare, late check-out, richieste e guasti delle camere (sveglie e transfer compresi)
+alter table public.os_camere add column if not exists nd boolean not null default false;
+alter table public.os_soggiorni add column if not exists late_checkout text check (late_checkout is null or late_checkout ~ '^[0-2]?[0-9]:[0-5][0-9]$');
+create table if not exists public.os_richieste (
+  id           uuid primary key default gen_random_uuid(),
+  owner_id     uuid not null references auth.users(id) on delete cascade,
+  camera_id    uuid references public.os_camere(id) on delete set null,
+  soggiorno_id uuid references public.os_soggiorni(id) on delete set null,
+  tipo         text not null default 'richiesta' check (tipo in ('richiesta','guasto','sveglia','transfer')),
+  testo        text not null check (length(trim(testo)) between 1 and 200),
+  giorno       date not null default current_date,
+  ora          text check (ora is null or ora ~ '^[0-2]?[0-9]:[0-5][0-9]$'),
+  stato        text not null default 'aperta' check (stato in ('aperta','fatta')),
+  created_at   timestamptz not null default now(),
+  created_by   uuid default auth.uid(),
+  fatta_il     timestamptz,
+  fatta_da     uuid,
+  demo         boolean not null default false
+);
+create index if not exists os_ric_owner on public.os_richieste(owner_id, stato, giorno);
+create index if not exists os_ric_cam on public.os_richieste(camera_id);
+create index if not exists os_ric_sog on public.os_richieste(soggiorno_id);
+create index if not exists os_ric_by on public.os_richieste(created_by);
+alter table public.os_richieste enable row level security;
+drop policy if exists r_sel on public.os_richieste; drop policy if exists r_ins on public.os_richieste; drop policy if exists r_upd on public.os_richieste; drop policy if exists r_del on public.os_richieste;
+create policy r_sel on public.os_richieste for select to authenticated using ((owner_id = any ((select public.wl_sale(1))::uuid[])));
+create policy r_ins on public.os_richieste for insert to authenticated with check ((owner_id = any ((select public.wl_sale(1))::uuid[])) and created_by = (select auth.uid()));
+create policy r_upd on public.os_richieste for update to authenticated using ((owner_id = any ((select public.wl_sale(1))::uuid[]))) with check ((owner_id = any ((select public.wl_sale(1))::uuid[])));
+create policy r_del on public.os_richieste for delete to authenticated using ((owner_id = any ((select public.os_sale())::uuid[])) or created_by = (select auth.uid()));
+revoke all on public.os_richieste from anon;
+grant select, insert, update, delete on public.os_richieste to authenticated;
 revoke all on public.os_camere, public.os_pacchetti, public.os_soggiorni, public.os_uso, public.os_addebiti, public.os_ordini from anon;
 grant select, insert, update, delete on public.os_camere, public.os_pacchetti, public.os_soggiorni to authenticated;
 grant select on public.os_uso, public.os_addebiti, public.os_ordini to authenticated;
@@ -238,10 +269,21 @@ returns jsonb language sql stable security invoker set search_path = public as $
         from public.sv_carta c where c.owner_id = p_owner and c.attivo), '[]'::jsonb),
     'ospiti', coalesce((select jsonb_agg(jsonb_build_object('id', o.id, 'nome', o.nome, 'telefono', o.telefono, 'email', o.email, 'allergie', o.allergie, 'vip', o.vip, 'preferenze', o.preferenze, 'visite', o.visite, 'tag', o.tag) order by o.nome)
         from (select * from public.pr_ospiti where owner_id = p_owner order by ultima_visita desc nulls last, created_at desc limit 800) o), '[]'::jsonb),
-    'impostazioni', coalesce((select m.settings from public.sala_moduli m where m.owner_id = p_owner and m.module_id = 'ospitalita'), '{}'::jsonb)
+    'impostazioni', coalesce((select m.settings from public.sala_moduli m where m.owner_id = p_owner and m.module_id = 'ospitalita'), '{}'::jsonb),
+    'richieste', coalesce((select jsonb_agg(r order by r.giorno, r.ora nulls last, r.created_at) from public.os_richieste r where r.owner_id = p_owner and (r.stato = 'aperta' or r.fatta_il > now() - interval '18 hours')), '[]'::jsonb)
   );
 $$;
 revoke all on function public.os_stato(uuid, date) from public;
+-- v2: i soggiorni passati di un ospite (per riconoscerlo e ricordare cosa ha preso)
+create or replace function public.os_storia(p_ospite uuid)
+returns jsonb language sql stable security invoker set search_path = public as $$
+  select coalesce(jsonb_agg(jsonb_build_object('id', s.id, 'arrivo', s.arrivo, 'partenza', s.partenza, 'camera', c.num, 'pacchetto', k.nome, 'stato', s.stato, 'occasione', s.occasione,
+      'speso', (select coalesce(sum(a.importo), 0) from public.os_addebiti a where a.soggiorno_id = s.id and not a.incluso)) order by s.arrivo desc), '[]'::jsonb)
+    from public.os_soggiorni s left join public.os_camere c on c.id = s.camera_id left join public.os_pacchetti k on k.id = s.pacchetto_id
+   where s.ospite_id = p_ospite and s.stato <> 'annullato';
+$$;
+revoke all on function public.os_storia(uuid) from public;
+grant execute on function public.os_storia(uuid) to authenticated;
 grant execute on function public.os_stato(uuid, date) to authenticated;
 
 -- nuovo soggiorno o modifica. La scheda ospite è quella delle Prenotazioni: si ritrova per nome o telefono
@@ -600,6 +642,7 @@ declare n int; pb uuid; pm uuid; pr uuid; pp uuid; pw uuid; s1 uuid; s2 uuid; s4
 begin
   if not public.wl_is_admin(p_owner) then raise exception 'Solo maître e admin'; end if;
   delete from public.os_ordini where owner_id = p_owner and demo;
+  delete from public.os_richieste where owner_id = p_owner and demo;
   delete from public.os_soggiorni where owner_id = p_owner and demo;
   delete from public.os_pacchetti where owner_id = p_owner and demo;
   delete from public.os_camere where owner_id = p_owner and demo;
@@ -669,6 +712,13 @@ begin
       'preparazione', now() - interval '6 minutes', '{latte}', 2 * coalesce(c.prezzo, 0) + 4, now() - interval '14 minutes', true where c.id is not null;
   insert into public.os_ordini(owner_id, soggiorno_id, camera, ospiti, righe, stato, per_le, allergie, totale, created_at, demo)
     values (p_owner, s5, '106', 2, '[{"nome":"Club sandwich senza glutine","qta":1,"prezzo":22,"portata":1},{"nome":"Acqua minerale","qta":2,"prezzo":4,"portata":0}]', 'ricevuto', now() + interval '25 minutes', '{glutine}', 30, now() - interval '3 minutes', true);
+  -- v2: una camera «non disturbare», un late check-out, richieste e un guasto aperti, una sveglia
+  update public.os_camere set nd = true where owner_id = p_owner and demo and num = '301';
+  update public.os_soggiorni set late_checkout = '13:00' where owner_id = p_owner and demo and partenza = current_date and stato = 'arrivato' and id = (select id from public.os_soggiorni where owner_id = p_owner and demo and partenza = current_date and stato = 'arrivato' order by nome limit 1);
+  insert into public.os_richieste(owner_id, camera_id, soggiorno_id, tipo, testo, giorno, ora, created_by, demo)
+    select p_owner, cm.id, (select so.id from public.os_soggiorni so where so.camera_id = cm.id and so.stato = 'arrivato' limit 1), x.t, x.tx, current_date + x.g, x.o, p_owner, true
+      from (values ('106','richiesta','Due cuscini in più e un accappatoio piccolo',0,null),('203','guasto','La luce del bagno sfarfalla',0,null),('106','sveglia','Sveglia e colazione in camera',1,'07:30'),('301','transfer','Taxi per il porto di Amalfi',1,'10:15')) x(n, t, tx, g, o)
+      join public.os_camere cm on cm.owner_id = p_owner and cm.demo and cm.num = x.n;
   select count(*) into n from public.os_soggiorni where owner_id = p_owner and demo;
   return n;
 end $$;
@@ -677,7 +727,7 @@ grant execute on function public.os_demo(uuid, boolean) to authenticated;
 
 do $$ declare t text; begin
   if exists (select 1 from pg_publication where pubname = 'supabase_realtime') then
-    foreach t in array array['os_camere','os_soggiorni','os_ordini','os_uso','os_addebiti','os_pacchetti'] loop
+    foreach t in array array['os_camere','os_soggiorni','os_ordini','os_uso','os_addebiti','os_pacchetti','os_richieste'] loop
       if not exists (select 1 from pg_publication_tables where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = t) then
         execute format('alter publication supabase_realtime add table public.%I', t);
       end if;
@@ -685,6 +735,6 @@ do $$ declare t text; begin
   end if;
 end $$;
 
-insert into public.sala_schema(file, versione) values ('ospitalita', 1) on conflict (file) do update set versione = excluded.versione, at = now();
+insert into public.sala_schema(file, versione) values ('ospitalita', 2) on conflict (file) do update set versione = excluded.versione, at = now();
 notify pgrst, 'reload schema';
 -- ═══ Fine: se vedi questa riga hai copiato tutto ═══

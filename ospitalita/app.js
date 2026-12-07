@@ -19,7 +19,7 @@
       tab_room: I('<path d="M4 17h16"/><path d="M5.5 17a6.5 6.5 0 0 1 13 0"/><path d="M12 8.5V7M10.5 7h3"/><path d="M3 20h18"/>'), tab_pacchetti: I('<path d="M4 8.5h16v4H4z"/><path d="M5.5 12.5v8h13v-8"/><path d="M12 8.5v12"/><path d="M12 8.5C9 8.5 7.5 3.5 10 3.5c1.5 0 2 2.5 2 5 0-2.5.5-5 2-5 2.5 0 1 5-2 5z"/>') } });
   if (K.dead) return;
   var S = K.S, esc = K.esc, IC = K.IC, q = K.q, qa = K.qa;
-  S.cam = []; S.pac = []; S.sog = []; S.uso = []; S.add = []; S.ord = []; S.cene = []; S.carta = []; S.osp = []; S.oggi = K.day(); S.g = S.oggi; S.cf = ''; S.rf = 'fare';
+  S.ric = []; S.imp = {}; S.cam = []; S.pac = []; S.sog = []; S.uso = []; S.add = []; S.ord = []; S.cene = []; S.carta = []; S.osp = []; S.oggi = K.day(); S.g = S.oggi; S.cf = ''; S.rf = 'fare';
   var IX = { key: I('<circle cx="8" cy="15" r="4"/><path d="M11 12l8-8M16 7l2.5 2.5M14 9l2 2"/>', 16), bag: I('<rect x="4" y="7" width="16" height="13" rx="2"/><path d="M9 7V4.5h6V7"/><path d="M4 12h16"/>', 16), bell: I('<path d="M4 17h16"/><path d="M5.5 17a6.5 6.5 0 0 1 13 0"/><path d="M12 8.5V7M10.5 7h3"/>', 16),
     camera: I('<path d="M4 8h3l1.5-2.5h7L17 8h3v11H4z"/><circle cx="12" cy="13" r="3.5"/>', 18), spark: I('<path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/>', 18), wa: I('<path d="M4 20l1.3-3.9A8 8 0 1 1 8 19z"/>', 16),
     euro: I('<path d="M17 6.5A6.5 6.5 0 1 0 17 17.5"/><path d="M4 10.5h9M4 13.5h9"/>', 16), broom: I('<path d="M14 4l-4 8"/><path d="M6 13h8l2 7H4z"/><path d="M8 16v4M11 16v4"/>', 16), moon: I('<path d="M19 14.5A7.5 7.5 0 0 1 9.5 5a7.5 7.5 0 1 0 9.5 9.5z"/>', 14) };
@@ -39,7 +39,7 @@
   function canOs() { return ['owner', 'admin', 'maitre', 'hostess', 'chef_de_rang'].indexOf(S.role) > -1; }
   function load() {
     return K.rpc('os_stato', { p_owner: S.ws, p_giorno: K.day() }).then(function (d) {
-      S.cam = d.camere || []; S.pac = d.pacchetti || []; S.sog = d.soggiorni || []; S.uso = d.uso || []; S.add = d.addebiti || []; S.ord = d.ordini || []; S.cene = d.cene || []; S.carta = d.carta || []; S.osp = d.ospiti || []; S.oggi = K.day();
+      S.cam = d.camere || []; S.pac = d.pacchetti || []; S.sog = d.soggiorni || []; S.uso = d.uso || []; S.add = d.addebiti || []; S.ord = d.ordini || []; S.cene = d.cene || []; S.carta = d.carta || []; S.osp = d.ospiti || []; S.oggi = K.day(); S.ric = d.richieste || []; S.imp = d.impostazioni || {};
     });
   }
   function cam(id) { return S.cam.filter(function (c) { return c.id === id; })[0]; }
@@ -104,7 +104,8 @@
     var html = '<div class="seg os-day" id="gDay">' + [[S.oggi, 'Oggi'], [K.addDays(S.oggi, 1), 'Domani']].map(function (x) { return '<button type="button" data-v="' + x[0] + '" class="' + (x[0] === g ? 'on' : '') + '">' + x[1] + '</button>'; }).join('') + '</div>' +
       '<section class="sp-hero os-hero"><div class="sp-hero-t"><small>' + esc(K.dayLong(g)) + '</small><h2 class="fd">' + ospiti + (ospiti === 1 ? ' ospite in casa' : ' ospiti in casa') + '</h2><p>' + occ + ' camere occupate su ' + tot + (tot ? ' · ' + Math.round(occ / tot * 100) + '%' : '') + '</p></div>' +
       '<div class="sp-kpi"><div><b>' + arr.length + '</b><span>arrivi</span></div><div><b>' + par.length + '</b><span>partenze</span></div><button type="button" id="kDr"><b>' + dr + '</b><span>camere da rifare</span></button></div></section>' +
-      '<div class="ca-tools">' + (can ? '<button class="btn pri" id="sAdd">' + IC.plus + 'Soggiorno</button><button class="btn" id="sImp">' + IX.camera + 'Da foto o testo</button>' : '') + '<button class="btn" id="oAdd">' + IX.bell + 'Room dining</button></div>';
+      '<div class="ca-tools">' + (can ? '<button class="btn pri" id="sAdd">' + IC.plus + 'Soggiorno</button><button class="btn" id="sImp">' + IX.camera + 'Da foto o testo</button>' : '') + '<button class="btn" id="oAdd">' + IX.bell + 'Room dining</button><button class="btn" id="dLib">' + IX.key + 'Camere libere</button><button class="btn" id="rAdd">' + IC.plus + 'Richiesta</button></div>';
+    html += kpiHTML(g) + richiesteHTML(g);
     if (arr.length) html += '<h3 class="h3">' + IX.key + 'Arrivi<small>' + arr.length + '</small></h3><div class="os-l">' + arr.map(function (s) { return cardArrivo(s, g); }).join('') + '</div>';
     if (par.length) html += '<h3 class="h3">' + IX.bag + 'Partenze<small>' + par.length + '</small></h3><div class="os-l">' + par.map(function (s) { return cardPartenza(s); }).join('') + '</div>';
     if (casa.length) html += '<h3 class="h3">In casa<small>' + casa.length + '</small></h3><div class="os-l">' + casa.map(function (s) { return cardCasa(s, g); }).join('') + '</div>';
@@ -119,6 +120,9 @@
     if (K.$('sAdd')) K.$('sAdd').onclick = function () { formSoggiorno(null); };
     if (K.$('sImp')) K.$('sImp').onclick = importa;
     K.$('oAdd').onclick = function () { ordineSheet(null); };
+    K.$('dLib').onclick = disponibilita;
+    K.$('rAdd').onclick = function () { richiestaSheet(null); };
+    bindRic(el);
     bindCards(el);
   }
   function bindCards(el) {
@@ -146,7 +150,7 @@
   }
   function cardPartenza(s) {
     var k = conto(s);
-    return '<div class="os-card os-par" data-s="' + s.id + '"><div class="os-h"><span class="os-cn">' + esc(num(s) || '—') + '</span><span class="os-n"><b>' + esc(s.nome) + '</b><small>' + esc(dateTxt(s)) + '</small></span>' + pacChip(s) + '</div>' +
+    return '<div class="os-card os-par" data-s="' + s.id + '"><div class="os-h"><span class="os-cn">' + esc(num(s) || '—') + '</span><span class="os-n"><b>' + esc(s.nome) + '</b><small>' + esc(dateTxt(s)) + (s.late_checkout ? ' · <b class="os-late">late check-out ' + esc(s.late_checkout) + '</b>' : '') + '</small></span>' + pacChip(s) + '</div>' +
       '<div class="os-row"><span class="os-ct">' + IX.euro + 'Conto camera <b>' + K.eur(k.tot) + '</b>' + (k.inc ? '<small> · incluso ' + K.eur(k.inc) + '</small>' : '') + '</span></div>' +
       (canOs() ? '<div class="os-acts"><button type="button" class="btn pri sm" data-act="out" data-id="' + s.id + '">' + IX.bag + 'Partito</button></div>' : '') + '</div>';
   }
@@ -239,6 +243,8 @@
       '<h3 class="fd sp-h">' + esc(s.nome) + (s.vip ? ' <i class="os-vip">VIP</i>' : '') + '</h3><p class="hint">' + esc(dateTxt(s)) + ' · ' + esc(chi(s)) + (s.ora_arrivo && s.stato === 'prenotato' ? ' · arrivo ' + esc(s.ora_arrivo) : '') + '</p>' +
       '<div class="os-row">' + pacChip(s) + allChips(al) + (s.occasione ? '<span class="os-oc">' + esc(s.occasione) + '</span>' : '') + (s.lingua ? '<span class="os-oc">' + esc(s.lingua) + '</span>' : '') + '</div>' +
       (s.preferenze || (o && o.visite) ? '<p class="sp-note">' + (s.preferenze ? esc(s.preferenze) : '') + (o && o.visite ? (s.preferenze ? ' · ' : '') + o.visite + (o.visite === 1 ? ' visita' : ' visite') + ' al ristorante' : '') + '</p>' : '') +
+      (s.stato === 'arrivato' && can ? '<div class="os-lc"><small>Late check-out</small><div class="pills">' + ['', '12:00', '13:00', '14:00', '16:00'].map(function (h) { return '<button type="button" class="pill' + ((s.late_checkout || '') === h ? ' on' : '') + '" data-lc="' + h + '">' + (h || 'No') + '</button>'; }).join('') + '</div></div>' : '') +
+      (tel ? msgOsp(s, tel) : '') +
       (tel ? '<div class="row os-tel"><a class="btn sm" href="tel:' + esc(tel) + '">' + IC.phone + 'Chiama</a><a class="btn sm" href="https://wa.me/' + esc(tel.replace(/^\+/, '').replace(/^(?!39)(3\d{8,9})$/, '39$1')) + '" target="_blank" rel="noopener">' + IX.wa + 'WhatsApp</a></div>' : '') +
       (vv.length ? '<h4 class="h3">Servizi inclusi</h4><div class="os-vl">' + vv.map(function (v) {
         var st = statoV(v, s, g), ic = VT[v.tipo] ? VT[v.tipo][1] : '✦';
@@ -248,16 +254,21 @@
       }).join('') + '</div>' : '<p class="hint">Nessun servizio incluso.</p>') +
       '<h4 class="h3">Conto della camera<small>' + K.eur(k.tot) + '</small></h4>' +
       (k.righe.length ? '<div class="panel sp-carta">' + k.righe.map(function (a) { return '<div class="sp-ci2' + (a.incluso ? ' off' : '') + '"><span class="sp-n"><b>' + esc(a.descrizione) + '</b><small>' + esc(K.dayShort(K.day(new Date(a.at)))) + ' ' + K.hhmm(a.at) + (a.incluso ? ' · incluso nel pacchetto' : '') + '</small></span><span class="sp-p">' + K.eur(a.importo) + '</span>' + (can && !a.incluso ? '<button type="button" class="icb os-x" data-xa="' + a.id + '" aria-label="Togli">' + IC.close + '</button>' : '') + '</div>'; }).join('') + '</div>' : '<p class="hint">Ancora niente.</p>') +
-      '<div class="ca-tools" style="margin-top:10px">' + (s.stato !== 'partito' && s.stato !== 'annullato' ? '<button class="btn" id="zAdd">' + IX.euro + 'Addebito</button><button class="btn" id="zRd">' + IX.bell + 'Room dining</button><button class="btn" id="zCe">' + IC.cal + 'Prenota al ristorante</button>' : '') + '</div>' +
+      '<div class="ca-tools" style="margin-top:10px">' + (s.stato === 'arrivato' ? '<button class="btn" id="zMb">' + IX.bell + 'Minibar</button>' : '') + (k.righe.length ? '<button class="btn" id="zCo">' + IC.print + 'Conto</button>' : '') + (s.stato !== 'partito' && s.stato !== 'annullato' ? '<button class="btn" id="zAdd">' + IX.euro + 'Addebito</button><button class="btn" id="zRd">' + IX.bell + 'Room dining</button><button class="btn" id="zCe">' + IC.cal + 'Prenota al ristorante</button>' : '') + '</div>' +
       (can ? '<div class="sp-menu" style="margin-top:6px">' +
         (s.stato === 'prenotato' ? '<button type="button" id="zIn">' + IX.key + '<span><b>Arrivato</b><small>' + (c ? 'camera ' + esc(c.num) : 'scegli la camera') + '</small></span></button><button type="button" id="zCam">' + IC.edit + '<span><b>' + (c ? 'Cambia camera' : 'Assegna la camera') + '</b><small>solo quelle libere in quelle notti</small></span></button>' : '') +
         (s.stato === 'arrivato' ? '<button type="button" id="zOut">' + IX.bag + '<span><b>Partito</b><small>conto ' + K.eur(k.tot) + ' · la camera passa «da rifare»</small></span></button>' : '') +
         '<button type="button" id="zEd">' + IC.edit + '<span><b>Modifica il soggiorno</b><small>date, persone, pacchetto, servizi in più, allergie</small></span></button>' +
         (s.stato === 'prenotato' ? '<button type="button" id="zAnn">' + IC.trash + '<span><b>Annulla il soggiorno</b><small>anche le cene prenotate</small></span></button>' : '') +
         (s.stato === 'arrivato' ? '<button type="button" id="zBack">' + IC.back + '<span><b>Non è ancora arrivato</b><small>torna «in arrivo»</small></span></button>' : '') + '</div>' : '') +
-      (s.note ? '<p class="sp-note" style="margin-top:12px">' + esc(s.note) + '</p>' : ''),
+      (s.note ? '<p class="sp-note" style="margin-top:12px">' + esc(s.note) + '</p>' : '') +
+      (s.ospite_id ? '<div id="zSt"></div>' : ''),
     function (sh) {
       bindCards(sh);
+      qa(sh, '[data-lc]').forEach(function (b) { b.onclick = function () { var v = b.dataset.lc || null; K.patch('os_soggiorni', s.id, { late_checkout: v }).then(function () { s.late_checkout = v; K.toast(v ? 'Late check-out alle ' + v : 'Partenza all’orario solito'); soggiornoSheet(s); K.view(); }).catch(K.fail); }; });
+      if (q(sh, '#zMb')) q(sh, '#zMb').onclick = function () { minibarSheet(s); };
+      if (q(sh, '#zCo')) q(sh, '#zCo').onclick = function () { contoCamera(s); };
+      if (s.ospite_id) K.rpc('os_storia', { p_ospite: s.ospite_id }).then(function (l) { var b = q(sh, '#zSt'); l = (l || []).filter(function (x) { return x.id !== s.id; }); if (b && l.length) b.innerHTML = '<h4 class="h3">Soggiorni precedenti<small>' + l.length + '</small></h4><div class="panel sp-carta">' + l.slice(0, 6).map(function (x) { return '<div class="sp-ci2"><span class="sp-n"><b>' + esc(new Date(x.arrivo).toLocaleDateString('it-IT', { month: 'long', year: 'numeric' })) + ' · ' + notti(x.arrivo, x.partenza) + ' notti</b><small>' + esc([x.camera ? 'camera ' + x.camera : '', x.pacchetto, x.occasione].filter(Boolean).join(' · ')) + '</small></span><span class="sp-p">' + (+x.speso ? K.eur(x.speso) : '') + '</span></div>'; }).join('') + '</div>'; }).catch(function () {});
       qa(sh, '[data-xa]').forEach(function (b) { b.onclick = function () { if (!confirm('Togliere questo addebito?')) return; K.rpc('os_addebito_togli', { p_id: b.dataset.xa }).then(function () { S.add = S.add.filter(function (a) { return a.id !== b.dataset.xa; }); soggiornoSheet(s); return K.reload(); }).catch(K.fail); }; });
       var on = function (id, fn) { var x = q(sh, '#' + id); if (x) x.onclick = fn; };
       on('zAdd', function () { addebitoSheet(s); });
@@ -307,8 +318,8 @@
     qa(box, '[data-vx]').forEach(function (x) { x.onclick = function () { l.splice(+x.dataset.vx, 1); vociEd(box, l, onChange); if (onChange) onChange(); }; });
   }
   function pulisciVoci(l) { return l.filter(function (v) { return (v.nome || '').trim(); }).map(function (v) { var o = { k: v.k || chiave(), tipo: v.tipo || 'altro', nome: v.nome.trim(), quando: v.quando || 'una_volta', qta: +v.qta || 1 }; if (v.persona) o.persona = true; if (v.valore) o.valore = +v.valore; return o; }); }
-  function formSoggiorno(s0) {
-    var d = s0 ? datiDi(s0) : { arrivo: S.g, partenza: K.addDays(S.g, 2), adulti: 2, bambini: 0, allergie: [], extra: [], pacchetto_id: (S.pac.filter(function (p) { return p.attivo; })[0] || {}).id || null };
+  function formSoggiorno(s0, pre) {
+    var d = s0 ? datiDi(s0) : Object.assign({ arrivo: S.g, partenza: K.addDays(S.g, 2), adulti: 2, bambini: 0, allergie: [], extra: [], pacchetto_id: (S.pac.filter(function (p) { return p.attivo; })[0] || {}).id || null }, pre || {});
     d.allergie = (d.allergie || []).slice(); d.extra = JSON.parse(JSON.stringify(d.extra || []));
     var pacs = S.pac.filter(function (p) { return p.attivo || p.id === d.pacchetto_id; });
     K.sheet('<small class="sp-k">' + (s0 ? 'Soggiorno' : 'Nuovo soggiorno') + '</small><h3 class="fd sp-h">' + (s0 ? esc(s0.nome) : 'Chi arriva') + '</h3>' +
@@ -452,6 +463,150 @@
 
   /* ══════════════ CAMERE ══════════════ */
   var SC = { libera: ['Libere', 'ok'], occupata: ['Occupate', 'occ'], arriva: ['In arrivo', 'arr'], parte: ['In partenza', 'par'], fuori: ['Fuori servizio', 'bad'] };
+  /* ══════════════ v2 ══════════════ */
+  // 8) occupazione, prezzo medio e ricavo per camera (dai pacchetti con il prezzo a notte)
+  function kpiHTML(g) {
+    var tot = S.cam.filter(function (c) { return c.stato !== 'fuori_servizio'; }).length; if (!tot) return '';
+    var gg = []; for (var i = 0; i < 7; i++) gg.push(K.addDays(g, i));
+    var occ = gg.map(function (d) { return S.sog.filter(function (s) { return s.stato !== 'annullato' && s.stato !== 'partito' && s.arrivo <= d && s.partenza > d && s.camera_id; }).length; });
+    var oggi = S.sog.filter(function (s) { return (s.stato === 'arrivato' || s.stato === 'prenotato') && s.arrivo <= g && s.partenza > g; }), pr = oggi.map(function (s) { var p = pac(s.pacchetto_id); return p && p.prezzo != null ? +p.prezzo : null; }).filter(function (x) { return x != null; });
+    var ric = pr.reduce(function (a, x) { return a + x; }, 0), adr = pr.length ? ric / pr.length : null;
+    return '<div class="os-kpi"><div class="os-kb">' + gg.map(function (d, i) { var p = Math.round(occ[i] / tot * 100); return '<span title="' + esc(K.dayShort(d)) + ': ' + occ[i] + ' camere"><i style="height:' + Math.max(4, p) + '%" class="' + (p >= 90 ? 'full' : '') + '"></i><small>' + esc(K.dayShort(d).split(' ')[0].slice(0, 2)) + '</small></span>'; }).join('') + '</div>' +
+      '<div class="os-kn"><span><b>' + Math.round(occ[0] / tot * 100) + '%</b><small>occupazione oggi</small></span>' + (adr != null ? '<span><b>' + K.eur(Math.round(adr)) + '</b><small>prezzo medio a notte</small></span><span><b>' + K.eur(Math.round(ric / tot)) + '</b><small>ricavo per camera disponibile</small></span>' : '<span><small>Il prezzo medio compare quando i pacchetti hanno il prezzo a notte.</small></span>') + '</div></div>';
+  }
+  // 4) richieste, guasti, sveglie e transfer
+  var RT = { richiesta: ['Richiesta', '🛎'], guasto: ['Guasto', '🔧'], sveglia: ['Sveglia', '⏰'], transfer: ['Transfer', '🚕'] };
+  function ricRow(r) {
+    var c = cam(r.camera_id);
+    return '<div class="os-ric' + (r.stato === 'fatta' ? ' fatta' : '') + (r.tipo === 'guasto' ? ' gu' : '') + '"><span class="os-ri">' + RT[r.tipo][1] + '</span><span class="os-rn"><b>' + (c ? 'Camera ' + esc(c.num) + ' · ' : '') + esc(r.testo) + '</b><small>' + RT[r.tipo][0] + (r.giorno !== S.oggi ? ' · ' + esc(K.dayShort(r.giorno)) : '') + (r.ora ? ' alle ' + esc(r.ora) : '') + (r.stato === 'fatta' ? ' · fatta' : '') + '</small></span>' +
+      (r.stato === 'aperta' ? '<button type="button" class="btn sm" data-rf="' + r.id + '">' + IC.check + 'Fatta</button>' : '') + '</div>';
+  }
+  function richiesteHTML(g) {
+    var l = S.ric.filter(function (r) { return r.stato === 'aperta' && r.giorno <= K.addDays(g, 1); }); if (!l.length) return '';
+    return '<h3 class="h3">' + IX.bell + 'Richieste e guasti<small>' + l.length + '</small></h3><div class="os-rl">' + l.map(ricRow).join('') + '</div>';
+  }
+  function bindRic(el) {
+    qa(el, '[data-rf]').forEach(function (b) { b.onclick = function () { var r = S.ric.filter(function (x) { return x.id === b.dataset.rf; })[0]; b.disabled = true; K.patch('os_richieste', r.id, { stato: 'fatta', fatta_il: new Date().toISOString(), fatta_da: S.uid }).then(function () { r.stato = 'fatta'; K.toast('Fatto: ' + r.testo); K.view(); if (K.sheetRefresh) K.sheetRefresh(); }).catch(K.fail); }; });
+  }
+  function richiestaSheet(c0) {
+    var tipo = 'richiesta', dom = false, occ = S.cam.filter(function (c) { return occupante(c, S.oggi); });
+    K.sheet('<small class="sp-k">Accoglienza</small><h3 class="fd sp-h">Nuova richiesta</h3>' + K.seg('rT', tipo, Object.keys(RT).map(function (k) { return [k, RT[k][0]]; })) +
+      K.fld('Camera', '<select id="rC"><option value="">—</option>' + S.cam.map(function (c) { var o = occupante(c, S.oggi); return '<option value="' + c.id + '"' + ((c0 && c0.id === c.id) || (!c0 && occ[0] && occ[0].id === c.id && false) ? ' selected' : '') + '>' + esc(c.num) + (o ? ' · ' + esc(o.nome) : '') + '</option>'; }).join('') + '</select>') +
+      K.fld('Cosa', '<input id="rX" maxlength="200" placeholder="Asciugamani in più, la luce del bagno, taxi per il porto…">') +
+      '<div class="grid2" id="rW">' + K.fld('Quando', K.seg('rG', 'oggi', [['oggi', 'Oggi'], ['domani', 'Domani']])) + K.fld('Ora', '<input type="time" id="rO">') + '</div>' +
+      '<label class="sp-chk" id="rFsL" hidden><input type="checkbox" id="rFs"> Metti la camera fuori servizio finché non è riparata</label>' +
+      '<button class="btn pri wide" id="rOk">Segna la richiesta</button>', function (sh) {
+      K.bindSeg(sh, 'rT', function (v) { tipo = v; q(sh, '#rFsL').hidden = v !== 'guasto'; });
+      K.bindSeg(sh, 'rG', function (v) { dom = v === 'domani'; });
+      q(sh, '#rOk').onclick = function () {
+        var x = q(sh, '#rX').value.trim(); if (!x) { q(sh, '#rX').focus(); return; }
+        var cid = q(sh, '#rC').value || null, o = cid ? occupante(cam(cid), S.oggi) : null;
+        var r = { id: K.uuid(), owner_id: S.ws, camera_id: cid, soggiorno_id: o && o.stato === 'arrivato' ? o.id : null, tipo: tipo, testo: x.slice(0, 200), giorno: dom ? K.addDays(S.oggi, 1) : S.oggi, ora: q(sh, '#rO').value || null, created_by: S.uid };
+        this.disabled = true;
+        K.post('os_richieste', r).then(function () { S.ric.push(Object.assign({ stato: 'aperta' }, r)); if (tipo === 'guasto' && cid && q(sh, '#rFs').checked) return K.rpc('os_camera_stato', { p_id: cid, p_stato: 'fuori_servizio', p_note: x }); })
+          .then(function () { K.closeSheet(); K.toast(RT[tipo][0] + ' segnata'); return K.reload(); }).catch(function (e) { K.fail(e); q(sh, '#rOk').disabled = false; });
+      };
+    });
+  }
+  // 2) camere libere per date e persone, e prenota in un tocco
+  function libere(a, p, n) { return S.cam.filter(function (c) { return c.stato !== 'fuori_servizio' && +c.posti >= n && !S.sog.some(function (s) { return s.camera_id === c.id && s.stato !== 'annullato' && s.stato !== 'partito' && s.arrivo < p && a < s.partenza; }); }); }
+  function disponibilita() {
+    var a = S.g, nt = 2, n = 2;
+    K.sheet('<small class="sp-k">Accoglienza</small><h3 class="fd sp-h">Camere libere</h3><div class="grid2">' + K.fld('Arrivo', '<input type="date" id="dA" value="' + a + '">') + K.fld('Notti', K.stepper('dN', nt, 1, 30)) + '</div>' + K.fld('Persone', K.stepper('dP', n, 1, 12)) + '<div id="dL"></div>', function (sh) {
+      function paint() {
+        a = q(sh, '#dA').value || S.g; var p = K.addDays(a, nt), l = libere(a, p, n);
+        q(sh, '#dL').innerHTML = '<p class="hint">' + esc(K.dayShort(a)) + ' → ' + esc(K.dayShort(p)) + ' · ' + nt + (nt === 1 ? ' notte' : ' notti') + ' · ' + n + (n === 1 ? ' persona' : ' persone') + '</p>' +
+          (l.length ? '<div class="panel sp-carta">' + l.map(function (c) { return '<button type="button" class="sp-ci2" data-lb="' + c.id + '"><span class="sp-n"><b>Camera ' + esc(c.num) + '</b><small>' + esc([c.tipo, c.piano ? 'piano ' + c.piano : '', c.posti + ' posti'].filter(Boolean).join(' · ')) + '</small></span><span class="sp-p">Prenota ›</span></button>'; }).join('') + '</div>' : '<p class="notice bad">Nessuna camera libera per tutte le notti. Prova a spostare le date o a dividere il gruppo.</p>');
+        qa(sh, '[data-lb]').forEach(function (b) { b.onclick = function () { formSoggiorno(null, { camera_id: b.dataset.lb, arrivo: a, partenza: p, adulti: n }); }; });
+      }
+      K.bindStepper(sh, 'dN', function (v) { nt = v; paint(); }); K.bindStepper(sh, 'dP', function (v) { n = v; paint(); }); q(sh, '#dA').onchange = paint; paint();
+    });
+  }
+  // 1) il planning: camere × 14 giorni, i soggiorni come barre; un tocco nel vuoto prenota quella camera da quel giorno
+  function planning() {
+    var g0 = S.oggi, gg = []; for (var i = 0; i < 14; i++) gg.push(K.addDays(g0, i));
+    var w = 100 / 14, html = '<div class="os-pl"><div class="os-plr os-plh"><b></b><div>' + gg.map(function (d) { var x = new Date(d); return '<i class="' + (x.getDay() === 0 || x.getDay() === 6 ? 'we' : '') + '"><small>' + esc(x.toLocaleDateString('it-IT', { weekday: 'narrow' })) + '</small>' + x.getDate() + '</i>'; }).join('') + '</div></div>';
+    S.cam.slice().sort(function (a, b) { return String(a.num).localeCompare(String(b.num), 'it', { numeric: true }); }).forEach(function (c) {
+      var l = S.sog.filter(function (s) { return s.camera_id === c.id && s.stato !== 'annullato' && s.partenza > g0 && s.arrivo < K.addDays(g0, 14); });
+      html += '<div class="os-plr' + (c.stato === 'fuori_servizio' ? ' fs' : '') + '"><b>' + esc(c.num) + '<small>' + c.posti + '</small></b><div class="os-pll" data-pc="' + c.id + '">' + gg.map(function (d, i) { return '<u style="left:' + (i * w) + '%;width:' + w + '%" data-pd="' + d + '"></u>'; }).join('') +
+        l.map(function (s) { var a = Math.max(0, gg.indexOf(s.arrivo) < 0 ? (s.arrivo < g0 ? 0 : 14) : gg.indexOf(s.arrivo)), e = gg.indexOf(s.partenza) < 0 ? 14 : gg.indexOf(s.partenza), k = pac(s.pacchetto_id);
+          return '<button type="button" class="os-plb s-' + s.stato + (s.vip ? ' vip' : '') + '" data-ps="' + s.id + '" style="left:calc(' + (a * w + (s.arrivo >= g0 ? w / 2 : 0)) + '% + 1px);width:calc(' + ((e - a) * w - (s.arrivo >= g0 ? w / 2 : 0) + (e < 14 ? w / 2 : 0)) + '% - 2px);--pc:' + ((k && k.colore) || 'var(--m-osp)') + '">' + esc(String(s.nome).split(' ').slice(-1)[0]) + '</button>'; }).join('') + '</div></div>';
+    });
+    return html + '</div><p class="hint">Le barre vanno dal pomeriggio d’arrivo alla mattina di partenza. Tocca un giorno libero per prenotare quella camera.</p>';
+  }
+  function bindPlanning(el) {
+    qa(el, '[data-ps]').forEach(function (b) { b.onclick = function (e) { e.stopPropagation(); soggiornoSheet(sog(b.dataset.ps)); }; });
+    qa(el, '.os-pll u').forEach(function (u) { u.onclick = function () { if (!canOs()) return; var c = u.parentNode.dataset.pc, d = u.dataset.pd; formSoggiorno(null, { camera_id: c, arrivo: d, partenza: K.addDays(d, 2), adulti: Math.min(2, +cam(c).posti) }); }; });
+  }
+  // 3) il giro pulizie: prima le camere che aspettano un arrivo, poi le partenze, poi le fermate; «non disturbare» in fondo
+  function giroSheet() {
+    var g = S.oggi, l = [];
+    S.cam.forEach(function (c) {
+      if (c.stato === 'fuori_servizio') return;
+      var o = occupante(c, g), a = arrivoIn(c, g), parte = o && o.stato === 'arrivato' && o.partenza <= g, ferma = o && o.stato === 'arrivato' && o.partenza > g;
+      var x = null;
+      if (a && a.stato === 'prenotato' && c.stato !== 'pronta' && !parte) x = { p: 1, t: 'Completa', w: 'arriva ' + esc(a.nome) + (a.ora_arrivo ? ' alle ' + esc(a.ora_arrivo) : ' oggi'), o: a.ora_arrivo || '15:00' };
+      else if (parte) x = { p: a ? 1 : 2, t: 'Completa', w: 'parte ' + esc(o.nome) + (o.late_checkout ? ', late check-out alle ' + esc(o.late_checkout) : '') + (a ? ' · poi arriva ' + esc(a.nome) : ''), o: o.late_checkout || '11:00' };
+      else if (c.stato === 'da_rifare' || c.stato === 'in_pulizia') x = { p: 2, t: 'Completa', w: 'da rifare', o: '12:00' };
+      else if (ferma) x = { p: 3, t: 'Riassetto', w: esc(o.nome) + ' resta fino al ' + esc(K.dayShort(o.partenza)), o: '10:00' };
+      if (x) { x.c = c; if (c.nd && x.p === 3) x.p = 4; l.push(x); }
+    });
+    l.sort(function (a, b) { return a.p - b.p || String(a.o).localeCompare(String(b.o)) || String(a.c.num).localeCompare(String(b.c.num), 'it', { numeric: true }); });
+    K.sheet('<small class="sp-k">' + esc(K.dayLong(g)) + '</small><h3 class="fd sp-h">Giro pulizie</h3><p class="hint">In ordine: prima chi aspetta un ospite, poi le partenze, poi i riassetti. «Non disturbare» in fondo.</p>' +
+      (l.length ? '<div class="os-giro">' + l.map(function (x, i) { var c = x.c; return '<div class="os-gr p' + x.p + '"><span class="os-gn">' + (i + 1) + '</span><span class="os-gi"><b>Camera ' + esc(c.num) + ' · ' + x.t + (c.nd ? ' <i class="os-nd">non disturbare</i>' : '') + '</b><small>' + x.w + '</small></span>' +
+        (canOs() ? (c.stato === 'in_pulizia' ? '<button class="btn sm pri" data-gp="' + c.id + '">Pronta</button>' : c.stato === 'pronta' && x.t === 'Riassetto' ? '<button class="btn sm" data-gr="' + c.id + '">Rifatta</button>' : '<button class="btn sm" data-gi="' + c.id + '">Inizio</button>') : '') + '</div>'; }).join('') + '</div>' : '<p class="hint c">' + IC.check + ' Niente da pulire adesso.</p>') +
+      '<button class="btn wide" id="gSh">' + IC.share + 'Manda il giro</button>', function (sh) {
+      function stato(id, st, msg) { K.rpc('os_camera_stato', { p_id: id, p_stato: st }).then(function (nc) { Object.assign(cam(id), nc); K.toast(msg); K.view(); giroSheet(); }).catch(K.fail); }
+      qa(sh, '[data-gi]').forEach(function (b) { b.onclick = function () { stato(b.dataset.gi, 'in_pulizia', 'Camera ' + cam(b.dataset.gi).num + ' in pulizia'); }; });
+      qa(sh, '[data-gp]').forEach(function (b) { b.onclick = function () { stato(b.dataset.gp, 'pronta', 'Camera ' + cam(b.dataset.gp).num + ' pronta'); }; });
+      qa(sh, '[data-gr]').forEach(function (b) { b.onclick = function () { stato(b.dataset.gr, 'pronta', 'Riassetto fatto: camera ' + cam(b.dataset.gr).num); }; });
+      q(sh, '#gSh').onclick = function () { K.condividi('Giro pulizie', 'Giro pulizie · ' + K.dayLong(g) + '\n' + l.map(function (x, i) { return (i + 1) + '. ' + x.c.num + ' · ' + x.t + (x.c.nd ? ' (non disturbare)' : '') + ' — ' + x.w.replace(/<[^>]+>/g, '').replace(/&#39;/g, '’'); }).join('\n')); };
+    }, { tall: l.length > 6 });
+  }
+  // 6) messaggi all'ospite su WhatsApp, secondo il momento del soggiorno
+  function msgOsp(s, tel) {
+    var c = cam(s.camera_id), n = String(s.nome).split(' ')[0], lc = S.kname || 'noi';
+    var m = s.stato === 'prenotato' ? [['Prima dell’arrivo', 'Buongiorno ' + n + ', la aspettiamo da ' + lc + ' il ' + K.dayLong(s.arrivo) + '. A che ora pensa di arrivare? Se le fa piacere le prenotiamo anche la cena.']]
+      : s.stato === 'arrivato' ? [['Benvenuto', 'Benvenuti da ' + lc + '! ' + (c ? 'La vostra camera è la ' + c.num + '. ' : '') + 'Per qualsiasi cosa scriveteci qui.'], ['Cena', 'Buonasera ' + n + ', stasera vi teniamo un tavolo al ristorante? Ci dica l’ora che preferite.'], ['Partenza', 'Buongiorno ' + n + ', per la partenza di ' + (s.partenza === S.oggi ? 'oggi' : K.dayLong(s.partenza)) + ' le serve un taxi o un late check-out?']]
+      : s.stato === 'partito' ? [['Grazie', 'Grazie di essere stati nostri ospiti, ' + n + '. Speriamo di rivedervi presto da ' + lc + '!']] : [];
+    if (!m.length) return '';
+    var t = tel.replace(/^\+/, '').replace(/^(?!39)(3\d{8,9})$/, '39$1');
+    return '<div class="pr-msgs os-msgs"><small>Scrivi su WhatsApp</small>' + m.map(function (x) { return '<a class="pill" target="_blank" rel="noopener" href="https://wa.me/' + esc(t) + '?text=' + encodeURIComponent(x[1]) + '">' + esc(x[0]) + '</a>'; }).join('') + '</div>';
+  }
+  // 7) il minibar: prodotti salvati, si segna quello che manca e va sul conto
+  var MB0 = [['Acqua minerale', 3], ['Coca-Cola', 4], ['Birra', 5], ['Succo di frutta', 4], ['Prosecco 20 cl', 12], ['Patatine', 4], ['Cioccolatini', 6]];
+  function minibar() { return (S.imp.minibar && S.imp.minibar.length ? S.imp.minibar : MB0); }
+  function minibarSheet(s) {
+    var l = minibar(), q2 = {};
+    K.sheet('<small class="sp-k">Camera ' + esc(num(s) || '') + ' · ' + esc(s.nome) + '</small><h3 class="fd sp-h">Minibar</h3><p class="hint">Segna quello che manca: va sul conto della camera.</p>' +
+      l.map(function (x, i) { return '<div class="ca-or"><span><b>' + esc(x[0]) + '</b><small>' + K.eur(x[1]) + '</small></span>' + K.stepper('mb' + i, 0, 0, 20) + '</div>'; }).join('') + '<p class="hint c" id="mbT"></p><button class="btn pri wide" id="mbOk">Metti sul conto</button>' +
+      (K.can('admin') ? '<details class="os-mbe"><summary>Cambia i prodotti del minibar</summary><textarea id="mbE" rows="6">' + esc(l.map(function (x) { return x[0] + ' · ' + String(x[1]).replace('.', ','); }).join('\n')) + '</textarea><p class="hint">Uno per riga: nome · prezzo</p><button class="btn wide" id="mbS">Salva i prodotti</button></details>' : ''), function (sh) {
+      function tot() { var t = l.reduce(function (a, x, i) { return a + (q2[i] || 0) * x[1]; }, 0); q(sh, '#mbT').textContent = t ? 'Totale ' + K.eur(t) : ''; }
+      l.forEach(function (x, i) { K.bindStepper(sh, 'mb' + i, function (v) { q2[i] = v; tot(); }); });
+      q(sh, '#mbOk').onclick = function () {
+        var r = l.map(function (x, i) { return { d: 'Minibar · ' + (q2[i] > 1 ? q2[i] + '× ' : '') + x[0], v: Math.round((q2[i] || 0) * x[1] * 100) / 100 }; }).filter(function (x) { return x.v > 0; });
+        if (!r.length) return; this.disabled = true;
+        Promise.all(r.map(function (x) { return K.rpc('os_addebita', { p_soggiorno: s.id, p_descrizione: x.d, p_importo: x.v, p_fonte: 'minibar' }); })).then(function () { K.closeSheet(); K.toast('Minibar: ' + K.eur(r.reduce(function (a, x) { return a + x.v; }, 0)) + ' sul conto della camera ' + (num(s) || '')); return K.reload(); }).catch(K.fail);
+      };
+      if (q(sh, '#mbS')) q(sh, '#mbS').onclick = function () {
+        var nl = q(sh, '#mbE').value.split('\n').map(function (r) { var p = r.split(/·|\|/); return [String(p[0] || '').trim(), K.num(p[1] || '')]; }).filter(function (x) { return x[0] && x[1] != null; }).slice(0, 30);
+        S.imp = Object.assign({}, S.imp, { minibar: nl });
+        K.rest('sala_moduli?on_conflict=owner_id,module_id', { method: 'POST', headers: { Prefer: 'resolution=merge-duplicates,return=minimal' }, body: { owner_id: S.ws, module_id: 'ospitalita', settings: S.imp, updated_at: new Date().toISOString() } })
+          .then(function () { K.toast('Minibar aggiornato'); minibarSheet(s); }).catch(K.fail);
+      };
+    });
+  }
+  // 9) il conto della camera da stampare o mandare
+  function contoCamera(s) {
+    var k = conto(s), c = cam(s.camera_id);
+    var tx = (S.kname || '') + ' · Conto camera' + (c ? ' ' + c.num : '') + '\n' + s.nome + ' · ' + dateTxt(s) + '\n\n' + k.righe.map(function (a) { return K.dayShort(K.day(new Date(a.at))) + '  ' + a.descrizione + '  ' + (a.incluso ? 'incluso' : K.eur(a.importo)); }).join('\n') + '\n\nTotale ' + K.eur(k.tot) + (k.inc ? ' (inclusi nel pacchetto ' + K.eur(k.inc) + ')' : '');
+    var ht = '<div class="fg"><h1>' + esc(S.kname || '') + '</h1><h2>Conto camera' + (c ? ' ' + esc(c.num) : '') + ' · ' + esc(s.nome) + ' · ' + esc(dateTxt(s)) + '</h2><table><tr><th>Giorno</th><th>Descrizione</th><th style="text-align:right">Importo</th></tr>' +
+      k.righe.map(function (a) { return '<tr><td>' + esc(K.dayShort(K.day(new Date(a.at)))) + '</td><td>' + esc(a.descrizione) + '</td><td style="text-align:right">' + (a.incluso ? 'incluso' : K.eur(a.importo)) + '</td></tr>'; }).join('') + '<tr><td></td><td><b>Totale</b></td><td style="text-align:right"><b>' + K.eur(k.tot) + '</b></td></tr></table></div>';
+    K.sheet('<small class="sp-k">' + esc(s.nome) + '</small><h3 class="fd sp-h">Conto della camera</h3><pre class="sp-ticket">' + esc(tx) + '</pre><div class="row sp-acts"><button class="btn" id="kSt">' + IC.print + 'Stampa</button><button class="btn pri" id="kSh">' + IC.share + 'Manda</button></div>', function (sh) {
+      q(sh, '#kSt').onclick = function () { K.stampa(ht); };
+      q(sh, '#kSh').onclick = function () { K.condividi('Conto camera ' + (c ? c.num : ''), tx); };
+    });
+  }
   function viewCamere(el) {
     var g = S.g, can = canOs(), cnt = {};
     S.cam.forEach(function (c) { var x = statoCam(c, g); cnt[x] = (cnt[x] || 0) + 1; });
@@ -459,7 +614,9 @@
     var html = '<div class="chips ca-f os-cf"><button type="button" class="chip' + (!S.cf ? ' on' : '') + '" data-cf="">Tutte<em>' + S.cam.length + '</em></button>' +
       Object.keys(SC).map(function (k) { return cnt[k] ? '<button type="button" class="chip os-sc-' + SC[k][1] + (S.cf === k ? ' on' : '') + '" data-cf="' + k + '"><i class="os-dot"></i>' + SC[k][0] + '<em>' + cnt[k] + '</em></button>' : ''; }).join('') +
       (rif ? '<button type="button" class="chip os-sc-warn' + (S.cf === 'rifare' ? ' on' : '') + '" data-cf="rifare">' + IX.broom + 'Da rifare<em>' + rif + '</em></button>' : '') + '</div>' +
-      (can ? '<div class="ca-tools"><button class="btn pri" id="cAdd">' + IC.plus + 'Camere</button></div>' : '');
+      '<div class="ca-tools">' + (can ? '<button class="btn pri" id="cAdd">' + IC.plus + 'Camere</button>' : '') + '<button class="btn" id="cGiro">' + IX.broom + 'Giro pulizie</button></div>' +
+      '<div class="os-vis">' + K.seg('cVis', S.cvis || 'stato', [['stato', 'Stato delle camere'], ['plan', 'Planning 14 giorni']]) + '</div>';
+    if (S.cvis === 'plan') { el.innerHTML = html + planning(); bindPlanning(el); K.bindSeg(el, 'cVis', function (v) { S.cvis = v; K.view(); }); K.$('cGiro').onclick = giroSheet; if (K.$('cAdd')) K.$('cAdd').onclick = function () { cameraForm(null); }; return; }
     var l = S.cam.filter(function (c) { return !S.cf || (S.cf === 'rifare' ? c.stato === 'da_rifare' || c.stato === 'in_pulizia' : statoCam(c, g) === S.cf); });
     var pi = []; l.forEach(function (c) { var p = c.piano || '—'; if (pi.indexOf(p) < 0) pi.push(p); });
     pi.forEach(function (p) {
@@ -476,18 +633,24 @@
     qa(el, '[data-cf]').forEach(function (b) { b.onclick = function () { S.cf = S.cf === b.dataset.cf ? '' : b.dataset.cf; K.view(); }; });
     qa(el, '[data-c]').forEach(function (b) { b.onclick = function () { cameraSheet(cam(b.dataset.c)); }; });
     if (K.$('cAdd')) K.$('cAdd').onclick = function () { cameraForm(null); };
+    K.$('cGiro').onclick = giroSheet;
+    K.bindSeg(el, 'cVis', function (v) { S.cvis = v; K.view(); });
   }
   function cameraSheet(c) {
     var g = S.g, o = occupante(c, g), nx = S.sog.filter(function (s) { return s.camera_id === c.id && s.stato === 'prenotato' && s.arrivo >= g; }).sort(function (a, b) { return a.arrivo < b.arrivo ? -1 : 1; })[0];
     K.sheet('<small class="sp-k">' + esc(c.tipo || 'Camera') + (c.piano ? ' · piano ' + esc(c.piano) : '') + ' · ' + c.posti + ' posti</small><h3 class="fd sp-h">Camera ' + esc(c.num) + '</h3>' +
       '<label class="fld"><span>Pulizie</span></label>' + K.seg('hk', c.stato, Object.keys(CS).map(function (k) { return [k, CS[k][0]]; })) +
       K.fld('Nota', '<input id="hN" maxlength="120" value="' + esc(c.note || '') + '" placeholder="Es. perdita al bagno, manca il phon">') + '<button class="btn wide" id="hOk">' + IC.check + 'Salva</button>' +
+      ('nd' in c && canOs() ? '<label class="sp-chk os-ndc"><input type="checkbox" id="hNd"' + (c.nd ? ' checked' : '') + '> Non disturbare (il giro pulizie la salta)</label>' : '') +
+      (S.ric.filter(function (r) { return r.camera_id === c.id && r.stato === 'aperta'; }).length ? '<h4 class="h3">Richieste aperte</h4>' + S.ric.filter(function (r) { return r.camera_id === c.id && r.stato === 'aperta'; }).map(ricRow).join('') : '') +
       (o ? '<h4 class="h3">' + (o.stato === 'arrivato' ? 'In camera' : 'Prenotata') + '</h4><div class="panel sp-carta"><button type="button" class="sp-ci2" data-so="' + o.id + '"><span class="sp-n"><b>' + esc(o.nome) + '</b><small>' + esc(dateTxt(o)) + '</small></span>' + IC.chev + '</button></div>' : '') +
       (nx && (!o || nx.id !== o.id) ? '<h4 class="h3">Prossimo arrivo</h4><div class="panel sp-carta"><button type="button" class="sp-ci2" data-so="' + nx.id + '"><span class="sp-n"><b>' + esc(nx.nome) + '</b><small>' + esc(dateTxt(nx)) + '</small></span>' + IC.chev + '</button></div>' : '') +
       (canOs() ? '<div class="sp-menu" style="margin-top:12px"><button type="button" id="cEd">' + IC.edit + '<span><b>Modifica la camera</b><small>numero, tipo, piano, posti</small></span></button></div>' : ''),
     function (sh) {
       var st = c.stato;
       K.bindSeg(sh, 'hk', function (v) { st = v; });
+      bindRic(sh);
+      if (q(sh, '#hNd')) q(sh, '#hNd').onchange = function () { var v = this.checked; K.patch('os_camere', c.id, { nd: v }).then(function () { c.nd = v; K.toast('Camera ' + c.num + (v ? ': non disturbare' : ': si può entrare')); K.view(); }).catch(K.fail); };
       q(sh, '#hOk').onclick = function () { this.disabled = true; K.rpc('os_camera_stato', { p_id: c.id, p_stato: st, p_note: q(sh, '#hN').value }).then(function (nc) { Object.assign(c, nc); K.closeSheet(); K.view(); K.toast('Camera ' + c.num + ': ' + CS[st][0].toLowerCase()); return K.reload(); }).catch(K.fail); };
       qa(sh, '[data-so]').forEach(function (b) { b.onclick = function () { soggiornoSheet(sog(b.dataset.so)); }; });
       if (q(sh, '#cEd')) q(sh, '#cEd').onclick = function () { cameraForm(c); };
@@ -686,9 +849,9 @@
     K.badge('room', S.ord.filter(function (o) { return ['ricevuto', 'preparazione', 'in_consegna'].indexOf(o.stato) > -1; }).length, true);
   };
   K.start({
-    load: load, realtime: ['os_camere', 'os_soggiorni', 'os_ordini', 'os_uso', 'os_addebiti', 'os_pacchetti'],
-    snapshot: function () { return { cam: S.cam, pac: S.pac, sog: S.sog, uso: S.uso, add: S.add, ord: S.ord, cene: S.cene, carta: S.carta, osp: S.osp }; },
-    restore: function (c) { if (c) { S.cam = c.cam || []; S.pac = c.pac || []; S.sog = c.sog || []; S.uso = c.uso || []; S.add = c.add || []; S.ord = c.ord || []; S.cene = c.cene || []; S.carta = c.carta || []; S.osp = c.osp || []; } },
+    load: load, realtime: ['os_camere', 'os_soggiorni', 'os_ordini', 'os_uso', 'os_addebiti', 'os_pacchetti', 'os_richieste'],
+    snapshot: function () { return { cam: S.cam, pac: S.pac, sog: S.sog, uso: S.uso, add: S.add, ord: S.ord, cene: S.cene, carta: S.carta, osp: S.osp, ric: S.ric, imp: S.imp }; },
+    restore: function (c) { if (c) { S.cam = c.cam || []; S.pac = c.pac || []; S.sog = c.sog || []; S.uso = c.uso || []; S.add = c.add || []; S.ord = c.ord || []; S.cene = c.cene || []; S.carta = c.carta || []; S.osp = c.osp || []; S.ric = c.ric || []; S.imp = c.imp || {}; } },
     hasData: function () { return S.sog.length || S.cam.length; },
     azioni: { nuovo: { tab: 'oggi', fn: function () { if (canOs()) formSoggiorno(null); } }, ordine: { tab: 'room', fn: function () { ordineSheet(null); } } },
     views: { oggi: viewOggi, camere: viewCamere, room: viewRoom, pacchetti: viewPacchetti }

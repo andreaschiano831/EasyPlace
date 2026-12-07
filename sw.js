@@ -5,7 +5,7 @@
      l'app mostra «Versione nuova pronta · Aggiorna»
    · librerie esterne con versione fissa (supabase-js, pdf.js, font): dalla copia salvata
    · dati (Supabase, /api): mai salvati qui, ci pensano i moduli */
-var V = 'sp-v6';
+var V = 'sp-v7';
 var SHELL = ['/', '/core/lib/supabase-js-2.45.4/supabase.js', '/servizio/', '/core/temi.css', '/core/look.css', '/core/fonts/fonts.css', '/core/rete.js', '/core/core.css', '/core/core.js', '/core/temi.js', '/core/outbox.js', '/core/switcher.js', '/core/moduli.js', '/core/navigazione.js', '/servizio/app.js', '/core/modulo.css', '/core/sala.css', '/core/stile.css', '/core/avvisi.js', '/core/kit.js', '/prenotazioni/', '/prenotazioni/app.js', '/cantina/', '/cantina/app.js', '/briefing/', '/briefing/app.js', '/bar/', '/bar/app.js', '/ospitalita/', '/ospitalita/app.js', '/manifest.webmanifest'];
 
 self.addEventListener('install', function (e) {

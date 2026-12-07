@@ -260,6 +260,12 @@ r=$(as $CAPO capo@x.it "select (public.br_drink_oggi('$CAPO', current_date, 'cen
 r=$(as $CAPO capo@x.it "select public.br_spingi_drink('$CAPO', current_date, 'cena', '$DN', true)")"/"$(as $CAPO capo@x.it "select count(*) from public.sala_eventi where owner_id='$CAPO' and tipo='briefing'"); chk "tolto, e nessun avviso di briefing" "$r" "0/$E1"
 # ── OSPITALITÀ ──
 r=$(as $CAPO capo@x.it "select jsonb_array_length(x->'camere')||'/'||jsonb_array_length(x->'pacchetti')||'/'||jsonb_array_length(x->'soggiorni')||'/'||jsonb_array_length(x->'ordini') from public.os_stato('$CAPO', current_date) x"); chk "ospitalità demo: 12 camere, 5 pacchetti, 7 soggiorni, 2 room dining" "$r" "12/5/7/2"
+# ── ospitalità v2: richieste e guasti, non disturbare, late check-out, storia dell'ospite ──
+r=$(as $CAPO capo@x.it "select jsonb_array_length((public.os_stato('$CAPO', current_date))->'richieste')"); chk "demo: quattro richieste aperte" "$r" "4"
+r=$(as $COMMIS commis@x.it "with i as (insert into public.os_richieste(owner_id,camera_id,testo) select '$CAPO', id, 'Ghiaccio per lo champagne' from public.os_camere where owner_id='$CAPO' and num='106' returning 1) select count(*) from i"); chk "commis: segna una richiesta" "$r" "1"
+r=$(as $COMMIS commis@x.it "with u as (update public.os_richieste set stato='fatta', fatta_il=now() where owner_id='$CAPO' and testo like 'Ghiaccio%' returning 1) select count(*) from u"); chk "commis: la segna fatta" "$r" "1"
+r=$(asx $CAPO capo@x.it "update public.os_soggiorni set late_checkout='mezzogiorno' where owner_id='$CAPO'" | grep -c "violates\|check" || true); chk "late check-out: solo un orario" "$r" "1"
+r=$(as $CAPO capo@x.it "select count(*) from public.os_camere where owner_id='$CAPO' and nd")"/"$(as $CAPO capo@x.it "select count(*) from public.os_soggiorni where owner_id='$CAPO' and late_checkout is not null"); chk "demo: una camera non disturbare, un late check-out" "$r" "1/1"
 r=$(as 33333333-3333-3333-3333-333333333333 altro@x.it "select jsonb_array_length((public.os_stato('$CAPO', current_date))->'soggiorni')"); chk "estraneo: non vede i soggiorni" "$r" "0"
 DD="{\"nome\":\"Ferri\",\"telefono\":\"+39 340 000 1111\",\"arrivo\":\"$(date +%F)\",\"partenza\":\"$(date -d '+2 day' +%F)\",\"adulti\":2,\"camera_id\":\"$(psql -X -At -d $DB -c "select id from public.os_camere where owner_id='$CAPO' and num='101'" | tail -1)\",\"pacchetto_id\":\"$(psql -X -At -d $DB -c "select id from public.os_pacchetti where owner_id='$CAPO' and nome='Mezza pensione'" | tail -1)\",\"allergie\":[\"sedano\"],\"preferenze\":\"Cuscino alto\"}"
 r=$(asx $COMMIS commis@x.it "select public.os_soggiorno_salva('$CAPO', null, '$DD'::jsonb)" | grep -c "accoglienza" || true); chk "soggiorni: il commis non li prende" "$r" "1"
@@ -310,6 +316,8 @@ ZA=$(psql -X -At -d $DB -c "select id from public.sv_zone where owner_id='$CAPO'
 r=$(asx 33333333-3333-3333-3333-333333333333 altro@x.it "insert into public.sv_tavoli(owner_id,num,zona_id) values ('33333333-3333-3333-3333-333333333333','X1','$ZA')" | grep -c "altro locale" || true); chk "integrità: niente tavoli nella zona di un altro locale" "$r" "1"
 r=$(as $CAPO capo@x.it "select (public.sala_salute())->'versioni'->>'prestazioni'"); chk "salute: versioni degli SQL" "$r" "1"
 # ogni collegamento (FK) e ogni owner_id ha un indice che parte da lì
+OS=$(as $CAPO capo@x.it "select ospite_id from public.os_soggiorni where owner_id='$CAPO' and ospite_id is not null limit 1")
+r=$(as $CAPO capo@x.it "select jsonb_array_length(public.os_storia('$OS')) >= 1"); chk "storia dei soggiorni dell'ospite" "$r" "t"
 n=$(psql -X -At -d $DB -c "select string_agg(c.conrelid::regclass || '.' || a.attname, ', ') from pg_constraint c join pg_attribute a on a.attrelid=c.conrelid and a.attnum=c.conkey[1] where c.contype='f' and c.connamespace='public'::regnamespace and not exists (select 1 from pg_index i where i.indrelid=c.conrelid and i.indkey[0]=c.conkey[1])" | tail -1)
 chk "ogni collegamento ha il suo indice" "${n:-nessuno}" "nessuno"
 r=$(as $CAPO capo@x.it "select (public.sala_demo_togli('$CAPO'))->>'tolti'"); chk "togli demo" "$([ "$r" -gt 20 ] && echo ok)" "ok"

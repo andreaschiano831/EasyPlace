@@ -912,3 +912,33 @@ html[data-tema=notte] .os-cn{color:#0E1118}
 .ba-q.q-stelle{border-color:rgba(var(--ok-rgb),.5)}.ba-q.q-stelle h4{color:var(--ok)}
 .ba-q.q-cavalli h4{color:var(--oro)}.ba-q.q-rebus h4{color:var(--m-pren)}.ba-q.q-cani{border-color:rgba(var(--rasp-rgb),.4)}.ba-q.q-cani h4{color:var(--rasp)}
 .ba-rr{display:flex;gap:6px;margin-bottom:6px}.ba-rr select{flex:1.4;min-width:0}.ba-rr input{flex:1;min-width:0;height:40px}.ba-rr input[data-k="cl"],.ba-rr input[data-k="costo"]{flex:0 0 64px}
+
+/* ── Ospitalità v2: kpi, richieste, planning, giro pulizie, late check-out ── */
+.os-kpi{display:flex;gap:14px;align-items:flex-end;padding:12px 14px;margin:0 0 12px;border-radius:16px;background:var(--card);border:1px solid var(--hair2,var(--rim))}
+.os-kb{display:flex;gap:5px;align-items:flex-end;height:58px;flex:none}
+.os-kb span{display:flex;flex-direction:column;align-items:center;justify-content:flex-end;width:16px;height:100%}
+.os-kb i{display:block;width:100%;border-radius:4px 4px 2px 2px;background:rgba(var(--m-osp-rgb),.55)}.os-kb i.full{background:var(--m-osp)}
+.os-kb small{font-size:.6rem;color:var(--smoke);margin-top:3px;text-transform:capitalize}
+.os-kn{display:flex;flex-wrap:wrap;gap:6px 16px;flex:1}.os-kn span{display:flex;flex-direction:column}.os-kn b{font:500 1.25rem/1.1 var(--serif)}.os-kn small{font-size:.7rem;color:var(--smoke)}
+.os-rl{display:grid;gap:6px;margin-bottom:12px}
+.os-ric{display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:14px;background:var(--card);border:1px solid var(--hair2,var(--rim))}
+.os-ric.gu{border-color:rgba(var(--rasp-rgb),.45)}.os-ric.fatta{opacity:.6}
+.os-ri{font-size:1.1rem;flex:none}.os-rn{flex:1;min-width:0}.os-rn b{display:block;font-weight:600;font-size:.9rem}.os-rn small{color:var(--smoke);font-size:.76rem}
+.os-vis{margin:8px 0 10px}
+.os-pl{border-radius:16px;background:var(--card);border:1px solid var(--hair2,var(--rim));padding:6px 8px 8px;overflow:hidden}
+.os-plr{display:flex;align-items:stretch;gap:6px;min-height:34px}.os-plr>b{flex:none;width:42px;display:flex;flex-direction:column;justify-content:center;font:600 .84rem var(--sans)}.os-plr>b small{font-size:.62rem;color:var(--smoke);font-weight:500}
+.os-plr.fs>b{color:var(--smoke);text-decoration:line-through}
+.os-plh>div{display:flex;flex:1}.os-plh i{flex:1;text-align:center;font:600 .7rem/1.1 var(--sans);font-style:normal;color:var(--ink2)}.os-plh i small{display:block;font-size:.58rem;color:var(--smoke);text-transform:uppercase}.os-plh i.we{color:var(--m-osp)}
+.os-pll{position:relative;flex:1;border-top:1px solid var(--hair,var(--rim))}
+.os-pll u{position:absolute;top:0;bottom:0;border-left:1px dashed var(--hair,var(--rim));cursor:copy}
+.os-plb{all:unset;box-sizing:border-box;cursor:pointer;position:absolute;top:4px;bottom:4px;padding:0 6px;border-radius:8px;font:600 .7rem/26px var(--sans);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--ink);background:color-mix(in srgb,var(--pc) 28%,transparent);border:1px solid color-mix(in srgb,var(--pc) 70%,transparent)}
+.os-plb.s-arrivato{background:color-mix(in srgb,var(--pc) 55%,transparent);color:#fff}.os-plb.vip{box-shadow:inset 3px 0 0 var(--oro)}.os-plb.s-partito{opacity:.45}
+.os-giro{display:grid;gap:6px;margin-bottom:12px}
+.os-gr{display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:14px;background:var(--card);border:1px solid var(--hair2,var(--rim))}
+.os-gr.p1{border-left:4px solid var(--rasp)}.os-gr.p2{border-left:4px solid var(--oro)}.os-gr.p3{border-left:4px solid var(--m-osp)}.os-gr.p4{opacity:.6}
+.os-gn{flex:none;width:24px;height:24px;border-radius:50%;display:grid;place-items:center;font:700 .74rem var(--sans);background:rgba(var(--tint-rgb),.08)}
+.os-gi{flex:1;min-width:0}.os-gi b{display:block;font-size:.9rem}.os-gi small{color:var(--ink2);font-size:.76rem}
+.os-nd{font-style:normal;font-size:.66rem;padding:2px 6px;border-radius:99px;background:rgba(var(--rasp-rgb),.14);color:var(--rasp);margin-left:4px}
+.os-late{color:var(--oro);font-weight:700}
+.os-lc{margin:8px 0}.os-lc small{display:block;font-size:.74rem;color:var(--smoke);margin-bottom:4px}.os-lc .pill{height:32px;font-size:.78rem}
+.os-ndc{margin-top:8px}.os-mbe{margin-top:12px}.os-mbe summary{cursor:pointer;font-size:.86rem;color:var(--ink2)}.os-mbe textarea{width:100%;margin-top:8px}

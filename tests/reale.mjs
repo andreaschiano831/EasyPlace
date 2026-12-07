@@ -434,6 +434,21 @@ await step('Bar v3: drink proposto nel briefing e visto dal Briefing, sul databa
   if (!/Negroni/.test(await A.pg.textContent('.br-sp'))) throw new Error('il briefing non lo vede');
 });
 
+await step('Ospitalità v2: richiesta, late check-out e minibar sul database vero', async () => {
+  await A.pg.vai('/ospitalita/'); await A.pg.waitForTimeout(800);
+  await A.pg.click('#rAdd'); await A.pg.waitForTimeout(400); await A.pg.click('#rT [data-v="guasto"]'); await A.pg.fill('#rX', 'Il phon non si accende'); await A.pg.click('#rOk'); await A.pg.waitForTimeout(1500);
+  const r = await db("select tipo, created_by from os_richieste where owner_id=$1 and testo like 'Il phon%'", [CAPO]);
+  if (r.length !== 1 || r[0].tipo !== 'guasto' || r[0].created_by !== CAPO) throw new Error('richiesta: ' + JSON.stringify(r));
+  const s = (await db("select id, nome from os_soggiorni where owner_id=$1 and stato='arrivato' order by nome limit 1", [CAPO]))[0];
+  if (!(await A.pg.$('.os-card[data-s="' + s.id + '"]'))) throw new Error('card di ' + s.nome + ' assente');
+  await A.pg.click('.os-card[data-s="' + s.id + '"] .os-n'); await A.pg.waitForTimeout(800);
+  if (!(await A.pg.$('[data-lc="12:00"]'))) throw new Error('niente late check-out: ' + (await A.pg.textContent('#sheet')).slice(0, 200));
+  await A.pg.click('[data-lc="12:00"]'); await A.pg.waitForTimeout(1200);
+  await A.pg.click('#zMb'); await A.pg.waitForTimeout(400); await A.pg.click('#mb1 [data-d="1"]'); await A.pg.click('#mbOk'); await A.pg.waitForTimeout(1500);
+  const x = await db("select (select late_checkout from os_soggiorni where id=$1) lc, (select count(*)::int from os_addebiti where soggiorno_id=$1 and fonte='minibar') mb", [s.id]);
+  if (x[0].lc !== '12:00' || x[0].mb < 1) throw new Error('late o minibar: ' + JSON.stringify(x));
+});
+
 console.log('Commis (invitato)');
 const C = await contesto(COMMIS, 'commis@x.it', 'Marco Rossi');
 await step('Link d’invito: entra nella sala del titolare', async () => {
