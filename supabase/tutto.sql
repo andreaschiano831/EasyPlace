@@ -938,7 +938,7 @@ create or replace function public.pr_stato(p_owner uuid, p_dal date, p_al date)
 returns jsonb language sql stable security invoker set search_path = public as $$
   select jsonb_build_object(
     'prenotazioni', coalesce((select jsonb_agg(p order by p.giorno, p.ora, p.created_at) from public.pr_prenotazioni p where p.owner_id = p_owner and p.giorno between p_dal and p_al), '[]'::jsonb),
-    'ospiti', coalesce((select jsonb_agg(o order by o.nome) from public.pr_ospiti o where o.owner_id = p_owner), '[]'::jsonb),
+    'ospiti', coalesce((select jsonb_agg(to_jsonb(o) || jsonb_build_object('no_show', (select count(*) from public.pr_prenotazioni x where x.ospite_id = o.id and x.stato = 'no_show')) order by o.nome) from public.pr_ospiti o where o.owner_id = p_owner), '[]'::jsonb),
     'tavoli', coalesce((select jsonb_agg(jsonb_build_object('id', t.id, 'num', t.num, 'posti', t.posti, 'zona_id', t.zona_id) order by t.num) from public.sv_tavoli t where t.owner_id = p_owner), '[]'::jsonb),
     'zone', coalesce((select jsonb_agg(jsonb_build_object('id', z.id, 'nome', z.nome, 'colore', z.colore) order by z.ordine) from public.sv_zone z where z.owner_id = p_owner), '[]'::jsonb),
     'aperti', coalesce((select jsonb_agg(s.tavolo_id) from public.sv_sedute s where s.owner_id = p_owner and s.stato <> 'chiuso'), '[]'::jsonb),
@@ -966,6 +966,7 @@ returns jsonb language sql stable security invoker set search_path = public as $
        group by r.nome order by sum(r.qta) desc, r.nome limit 8) q), '[]'::jsonb),
     'bevande', coalesce((select jsonb_agg(x) from (select jsonb_build_object('nome', r.nome, 'qta', sum(r.qta)) x
         from public.sv_righe r join public.pr_prenotazioni p on p.seduta_id = r.seduta_id where p.ospite_id = p_ospite and r.portata = 0
+         and not exists (select 1 from public.sv_carta c where c.id = r.carta_id and c.coperto)
        group by r.nome order by sum(r.qta) desc, r.nome limit 5) q), '[]'::jsonb),
     'tavolo', (select t.num from public.pr_prenotazioni p join public.sv_tavoli t on t.id = p.tavolo_id where p.ospite_id = p_ospite and p.stato = 'arrivata' group by t.num order by count(*) desc, max(p.giorno) desc limit 1)
   );
@@ -1047,7 +1048,36 @@ do $$ declare t text; begin
   end if;
 end $$;
 
-insert into public.sala_schema(file, versione) values ('prenotazioni', 2) on conflict (file) do update set versione = excluded.versione, at = now();
+-- v3: unire due schede dello stesso ospite (doppioni): prenotazioni, soggiorni, visite e spesa passano a quella che resta
+create or replace function public.pr_unisci_ospiti(p_tieni uuid, p_togli uuid)
+returns public.pr_ospiti language plpgsql security definer set search_path = public as $$
+declare a public.pr_ospiti; b public.pr_ospiti;
+begin
+  if p_tieni = p_togli then raise exception 'Scegli due schede diverse'; end if;
+  select * into a from public.pr_ospiti where id = p_tieni for update;
+  select * into b from public.pr_ospiti where id = p_togli for update;
+  if a.id is null or b.id is null or a.owner_id <> b.owner_id or not public.wl_can_read(a.owner_id) then raise exception 'Scheda non trovata'; end if;
+  if not public.wl_can_lead(a.owner_id) then raise exception 'Unire le schede spetta a chef de rang e maître'; end if;
+  update public.pr_prenotazioni set ospite_id = a.id where ospite_id = b.id;
+  if to_regclass('public.os_soggiorni') is not null then
+    execute 'update public.os_soggiorni set ospite_id = $1 where ospite_id = $2' using a.id, b.id;
+  end if;
+  update public.pr_ospiti set
+    telefono = coalesce(a.telefono, b.telefono), email = coalesce(a.email, b.email), compleanno = coalesce(a.compleanno, b.compleanno),
+    allergie = (select coalesce(array_agg(distinct x), '{}') from unnest(a.allergie || b.allergie) x),
+    tag = (select coalesce(array_agg(distinct x), '{}') from unnest(coalesce(a.tag, '{}') || coalesce(b.tag, '{}')) x),
+    preferenze = nullif(concat_ws(' · ', a.preferenze, case when b.preferenze is distinct from a.preferenze then b.preferenze end), ''),
+    note = nullif(concat_ws(' · ', a.note, case when b.note is distinct from a.note then b.note end), ''),
+    vip = a.vip or b.vip, visite = a.visite + b.visite, spesa = a.spesa + b.spesa,
+    ultima_visita = greatest(a.ultima_visita, b.ultima_visita)
+   where id = a.id returning * into a;
+  delete from public.pr_ospiti where id = b.id;
+  return a;
+end $$;
+revoke all on function public.pr_unisci_ospiti(uuid, uuid) from public;
+grant execute on function public.pr_unisci_ospiti(uuid, uuid) to authenticated;
+
+insert into public.sala_schema(file, versione) values ('prenotazioni', 3) on conflict (file) do update set versione = excluded.versione, at = now();
 notify pgrst, 'reload schema';
 
 

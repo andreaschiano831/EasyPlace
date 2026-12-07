@@ -799,3 +799,41 @@ html[data-tema=notte] .os-cn{color:#0E1118}
 .sp-diario span{flex:1}
 .sp-diario small{color:var(--smoke);font-size:.76rem;font-feature-settings:"tnum" 1}
 .toast button+button{margin-left:-4px}
+
+/* ── Prenotazioni v3: filtri, tavoli e ore, grazie, doppioni, gruppi, messaggi ── */
+.pr-vbar{display:flex;align-items:center;gap:8px;margin:12px 0 4px}.pr-vbar .seg{flex:1}.pr-vbar .btn{flex:none;white-space:nowrap}.pr-vbar .btn svg{width:15px;height:15px}
+.pr-fil{margin:8px 0 2px}
+.pr-tag.ns{background:rgba(var(--rasp-rgb),.12);color:var(--rasp);text-transform:none;letter-spacing:0}
+.pr-tlh{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:10px 0 8px}.pr-tlh .seg{flex:none;width:auto}.pr-tlh small{color:var(--smoke);font-size:.76rem}
+.pr-tl{position:relative;border-radius:16px;background:var(--card);border:1px solid var(--hair2,var(--rim));padding:6px 8px 8px;overflow:hidden}
+.pr-tlr{display:flex;align-items:stretch;gap:6px;min-height:40px}
+.pr-tlr>b{flex:none;width:48px;display:flex;flex-direction:column;justify-content:center;font:600 .86rem var(--sans);font-feature-settings:"tnum" 1}
+.pr-tlr>b small{font-size:.66rem;color:var(--smoke);font-weight:500}
+.pr-tll{position:relative;flex:1;border-top:1px solid var(--hair,var(--rim));cursor:copy}
+.pr-tll u{position:absolute;top:0;bottom:0;border-left:1px dashed var(--hair2,var(--rim))}
+.pr-tlo{min-height:20px}.pr-tlo .pr-tll{border:0;cursor:default}
+.pr-tlo i{position:absolute;top:2px;transform:translateX(-50%);font:600 .66rem var(--sans);color:var(--smoke);font-style:normal}
+.pr-tlo i:first-child{transform:none}.pr-tlo i:last-child{transform:translateX(-100%)}
+.pr-tlz{font:700 .62rem var(--sans);letter-spacing:.12em;text-transform:uppercase;color:var(--smoke);margin:8px 0 2px}
+.pr-tlb{all:unset;box-sizing:border-box;cursor:pointer;position:absolute;top:4px;bottom:4px;min-width:26px;padding:3px 6px;border-radius:9px;overflow:hidden;background:rgba(var(--m-pren-rgb),.18);border:1px solid rgba(var(--m-pren-rgb),.45);color:var(--ink);display:flex;flex-direction:column;justify-content:center;line-height:1.1}
+.pr-tlb b{font:600 .74rem var(--sans);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pr-tlb small{font-size:.62rem;color:var(--ink2);white-space:nowrap;font-feature-settings:"tnum" 1}
+.pr-tlb.s-arrivata{background:rgba(var(--ok-rgb),.18);border-color:rgba(var(--ok-rgb),.5)}
+.pr-tlb.vip{box-shadow:inset 3px 0 0 var(--oro)}
+.pr-tlb.al b::after{content:' !';color:var(--rasp)}
+.pr-tlb.clash,.pr-tlb.small{border-color:var(--rasp);background:rgba(var(--rasp-rgb),.14)}
+.pr-tln{position:absolute;top:6px;bottom:6px;width:2px;background:var(--rasp);border-radius:2px;pointer-events:none}
+.pr-grz{margin:6px 0 12px}.pr-grz .h3 svg{width:15px;height:15px;margin-right:6px;color:#3FB56A}.pr-grz .h3::before{display:none}.pr-grz .pr-cr{margin-bottom:6px}.pr-grz .hint{margin:2px 0 8px}
+.pr-seg{margin:4px 0 6px}.pr-segh{margin:0 2px 10px}
+.pr-dup{margin:6px 0 12px}.pr-dup .h3 svg{width:15px;height:15px;margin-right:6px}.pr-dup .h3::before{display:none}.pr-dup .pr-cr{margin-bottom:6px;background:rgba(var(--oro-rgb),.08)}
+.pr-msgs{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:10px 0 4px}.pr-msgs small{width:100%;font-size:.74rem;color:var(--smoke)}.pr-msgs .pill{height:32px;font-size:.78rem;gap:5px;text-decoration:none}.pr-msgs svg{width:13px;height:13px}
+.pr-unl{display:block;margin:10px auto 4px;font-size:.82rem}
+@media print{
+  .fg{font:10.5pt/1.35 Georgia,'Times New Roman',serif;color:#000;padding:8mm 6mm}
+  .fg h1{font-size:17pt;margin:0}.fg h2{font-size:12pt;font-weight:400;margin:1mm 0 5mm}.fg h3{font-size:11.5pt;margin:6mm 0 2mm}
+  .fg table{width:100%;border-collapse:collapse}.fg th{text-align:left;font-size:9pt;text-transform:uppercase;letter-spacing:.05em;border-bottom:1.5px solid #000;padding:1.5mm 2mm}
+  .fg td{border-bottom:1px solid #bbb;padding:2mm;vertical-align:top}.fg td:nth-child(-n+3){white-space:nowrap}
+  .fg .chk{display:inline-block;width:3.5mm;height:3.5mm;border:1px solid #000;margin-right:2mm;vertical-align:-.5mm}
+}
+.pr-acts .btn.icb{flex:none;width:46px;padding:0;font-size:1.1rem}
+.pr-tlh .seg{min-width:190px}

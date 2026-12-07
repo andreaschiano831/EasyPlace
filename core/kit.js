@@ -171,9 +171,22 @@
     K.toast = function (msg, bad, act) {
       var t = K.$('toast'); if (!t) return;
       t.className = 'toast on' + (bad ? ' bad' : '');
-      t.innerHTML = '<span>' + esc(msg) + '</span>' + (act ? '<button type="button">' + esc(act.label) + '</button>' : '');
-      if (act) t.querySelector('button').onclick = function () { t.className = 'toast'; act.fn(); };
-      clearTimeout(tTimer); tTimer = setTimeout(function () { t.className = 'toast'; }, act ? 6000 : 2800);
+      var acts = act ? [].concat(act) : [];
+      t.innerHTML = '<span>' + esc(msg) + '</span>' + acts.map(function (a, i) { return '<button type="button" data-ta="' + i + '">' + esc(a.label) + '</button>'; }).join('');
+      acts.forEach(function (a, i) { t.querySelector('[data-ta="' + i + '"]').onclick = function () { t.className = 'toast'; a.fn(); }; });
+      clearTimeout(tTimer); tTimer = setTimeout(function () { t.className = 'toast'; }, acts.length ? 6000 : 2800);
+    };
+    // stampa un foglio (A4, nero su bianco) e condivide un testo (WhatsApp, mail…; altrimenti lo copia)
+    K.stampa = function (html) {
+      var d = K.$('stampa'); if (!d) { d = document.createElement('div'); d.id = 'stampa'; document.body.appendChild(d); }
+      d.innerHTML = html; document.body.classList.add('stampa-on');
+      var off = function () { document.body.classList.remove('stampa-on'); removeEventListener('afterprint', off); };
+      addEventListener('afterprint', off); setTimeout(off, 60000);
+      try { window.print(); } catch (e) { off(); }
+    };
+    K.condividi = function (titolo, testo) {
+      if (navigator.share) { navigator.share({ title: titolo, text: testo }).catch(function () {}); return; }
+      if (navigator.clipboard) navigator.clipboard.writeText(testo).then(function () { K.toast('Copiato: incollalo dove vuoi'); }, function () { prompt(titolo, testo); }); else prompt(titolo, testo);
     };
     K.sheet = function (html, mount, opt) {
       K.closeSheet(true);

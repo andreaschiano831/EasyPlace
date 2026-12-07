@@ -17,7 +17,7 @@
 (function () {
   var I = function (d) { return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + d + '</svg>'; };
   // versioni degli SQL che servono a questa versione dell'app (ogni file le scrive in sala_schema)
-  window.SALA_SCHEMA = { core: 2, servizio: 3, prenotazioni: 2, cantina: 2, briefing: 2, bar: 2, ospitalita: 1, eventi: 1, giornata: 4, recap: 1, prestazioni: 1 };
+  window.SALA_SCHEMA = { core: 2, servizio: 3, prenotazioni: 3, cantina: 2, briefing: 2, bar: 2, ospitalita: 1, eventi: 1, giornata: 4, recap: 1, prestazioni: 1 };
   window.MODULI = [
     {
       id: 'servizio', nome: 'Servizio e tavoli', breve: 'Servizio', path: '/servizio/', stato: 'pronto', predef: true,

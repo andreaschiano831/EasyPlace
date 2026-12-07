@@ -371,9 +371,9 @@ await step('Agenda, nuova prenotazione dalla scheda ospite, arrivo che apre il t
   await shot(pg, '11-nuova-prenotazione');
   await pg.click('#pOk'); await pg.waitForTimeout(600);
   const n = await pg.evaluate(() => JSON.parse(sessionStorage.getItem('__mockdb')).pr_prenotazioni.filter((p) => p.nome === 'Mr. & Mrs. Taylor').length);
-  if (n !== 2) throw new Error('prenotazione non salvata: ' + n);
+  if (n !== 3) throw new Error('prenotazione non salvata: ' + n);
   const os = await pg.evaluate(() => JSON.parse(sessionStorage.getItem('__mockdb')).pr_ospiti.length);
-  if (os !== 2) throw new Error('scheda ospite doppia: ' + os);
+  if (os !== 4) throw new Error('scheda ospite doppia: ' + os);
   await pg.click('.pr-card:has-text("Laura Conti") [data-arr]'); await pg.waitForTimeout(700);
   if (!(await pg.evaluate(() => window.__ARRIVO))) throw new Error('arrivo');
   // Greco senza tavolo: si sceglie
@@ -456,6 +456,57 @@ await step('Prenotazioni v2: settimana, adesso e ritardi, arrivi per mezz’ora,
   await shot(pg, '30-walkin-stima');
   if (errs.length) throw new Error(errs[0]);
   await ctx.close(); ok('Settimana, Adesso con ritardi e no show, arrivi per mezz’ora e capienza, conferme, tavolo consigliato, cerca, da testo con doppioni, compleanni, affidabilità ed etichette, stima del walk-in');
+});
+
+await step('Prenotazioni v3: grazie di ieri, filtri, no show, assegna tutti, tavoli e ore, foglio, messaggi, gruppi, doppioni, prenota di nuovo, posto a chi aspetta', async () => {
+  const { pg, errs, ctx } = await page('/prenotazioni/', { seed: 1 });
+  const DB = () => pg.evaluate(() => JSON.parse(sessionStorage.getItem('__mockdb')));
+  if (!/Famiglia Ferri/.test(await pg.textContent('.pr-grz'))) throw new Error('grazie di ieri');
+  if (!(await pg.$('.pr-card:has-text("Taylor") .pr-tag.ns'))) throw new Error('no show precedente');
+  await pg.click('[data-fil="all"]'); await pg.waitForTimeout(300);
+  const nomi = await pg.$$eval('.pr-list .pr-card .pr-ci > b', (l) => l.map((x) => x.textContent).join('|'));
+  if (/Laura Conti/.test(nomi) || !/Taylor/.test(nomi) || !/Greco/.test(nomi)) throw new Error('filtro allergie: ' + nomi);
+  await pg.click('[data-fil="all"]'); await pg.waitForTimeout(300);
+  await pg.click('#assT'); await pg.waitForTimeout(700);
+  if (!(await DB()).pr_prenotazioni.find((p) => p.nome === 'Greco').tavolo_id) throw new Error('assegna tutti');
+  await pg.click('#vis [data-v="tl"]'); await pg.waitForTimeout(400);
+  let bars = 0; for (const v of ['pranzo', 'cena']) { await pg.click('#tlS [data-v="' + v + '"]'); await pg.waitForTimeout(250); bars += (await pg.$$('.pr-tlb')).length; }
+  if (bars < 3) throw new Error('tavoli e ore: ' + bars);
+  await shot(pg, '27-timeline', true);
+  const d2 = (await DB()).sv_tavoli.find((t) => t.num === 'D2').id;
+  await pg.click('.pr-tll[data-tv="' + d2 + '"]', { position: { x: 120, y: 12 } }); await pg.waitForTimeout(500);
+  if (!/D2/.test(await pg.textContent('#pTav .pill.on'))) throw new Error('prenota dal vuoto: tavolo');
+  await pg.keyboard.press('Escape'); await pg.waitForTimeout(300);
+  await pg.click('#vis [data-v="lista"]'); await pg.waitForTimeout(300);
+  await pg.click('#altro'); await pg.waitForTimeout(300); await pg.click('#sFg'); await pg.waitForTimeout(300);
+  const fg = await pg.textContent('#sheet .sp-ticket');
+  if (!/Laura Conti/.test(fg) || !/VIP/.test(fg) || !/⚠ latte/.test(fg)) throw new Error('foglio: ' + fg);
+  await pg.keyboard.press('Escape'); await pg.waitForTimeout(300);
+  await pg.click('#altro'); await pg.waitForTimeout(300); await pg.click('#sMs'); await pg.waitForTimeout(300);
+  await pg.fill('[data-mk="conferma"]', 'Ciao {nome}, vi aspettiamo {giorno} alle {ora}!'); await pg.dispatchEvent('[data-mk="conferma"]', 'input');
+  if (!/^Ciao Laura Conti, vi aspettiamo domani alle 20:30!$/.test((await pg.textContent('[data-ex="conferma"]')).trim())) throw new Error('anteprima messaggio: ' + await pg.textContent('[data-ex="conferma"]'));
+  await pg.click('#mOk'); await pg.waitForTimeout(500);
+  const mm = (((await DB()).sala_moduli.find((m) => m.module_id === 'prenotazioni') || {}).settings || {}).messaggi || {};
+  if (!/^Ciao \{nome\}/.test(mm.conferma || '') || mm.promemoria) throw new Error('messaggi salvati: ' + JSON.stringify(mm));
+  await pg.click('.pr-card:has-text("Greco")'); await pg.waitForTimeout(400); await pg.click('#mDel'); await pg.waitForTimeout(600);
+  if (!/in attesa c’è Marino/.test(await pg.textContent('#toast'))) throw new Error('lista d’attesa: ' + await pg.textContent('#toast'));
+  await pg.click('#toast [data-ta="0"]'); await pg.waitForTimeout(600);
+  if ((await DB()).pr_prenotazioni.find((p) => p.nome === 'Marino').stato !== 'confermata') throw new Error('posto a chi aspetta');
+  await pg.click('.tabbar [data-t="ospiti"]'); await pg.waitForTimeout(500);
+  if (!/Forse la stessa persona/.test(await pg.textContent('#main'))) throw new Error('doppioni');
+  await pg.click('[data-seg="via"]'); await pg.waitForTimeout(300);
+  if (!/Paolo Bianchi/.test(await pg.textContent('#main'))) throw new Error('gruppo da riconquistare');
+  await pg.click('[data-seg="via"]'); await pg.waitForTimeout(300);
+  await shot(pg, '28-ospiti-v3', true);
+  await pg.click('[data-unp]'); await pg.waitForTimeout(300); await pg.click('#sheet [data-k="0"]'); await pg.waitForTimeout(600);
+  const bi = (await DB()).pr_ospiti.filter((o) => /Bianchi/.test(o.nome));
+  if (bi.length !== 1 || bi[0].visite !== 5 || bi[0].email !== 'paolo@bianchi.it') throw new Error('unisci: ' + JSON.stringify(bi));
+  await pg.click('[data-o]:has-text("Laura Conti")'); await pg.waitForTimeout(800);
+  if (!(await pg.$('#sheet .pr-msgs a'))) throw new Error('messaggi dalla scheda');
+  await pg.click('#oPr'); await pg.waitForTimeout(500);
+  if (await pg.inputValue('#pN') !== 'Laura Conti') throw new Error('prenota di nuovo');
+  if (errs.length) throw new Error(errs[0]);
+  await ctx.close(); ok('Grazie di ieri, filtri, no show, tavoli assegnati in un tocco, tavoli e ore, foglio della serata, messaggi pronti, posto a chi aspetta, gruppi, doppioni uniti, prenota di nuovo');
 });
 
 await step('Servizio: tavolo prenotato sulla mappa, «Sono arrivati»', async () => {

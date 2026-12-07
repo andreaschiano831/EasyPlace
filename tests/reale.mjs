@@ -183,6 +183,22 @@ await step('Prenotazioni v2: capienza salvata, tavolo consigliato, conferma del 
   await A.pg.keyboard.press('Escape'); await A.pg.waitForTimeout(300);
 });
 
+await step('Prenotazioni v3: doppioni uniti e tavoli assegnati in un tocco, sul database vero', async () => {
+  await db("insert into pr_ospiti(owner_id,nome,telefono,visite,spesa) values ($1,'Giulia Russo','+39 347 1010101',2,180),($1,'Russo Giulia','3471010101',1,95)", [CAPO]);
+  await db("insert into pr_prenotazioni(owner_id,giorno,ora,nome,coperti,stato) values ($1,current_date+2,'20:00','Assegnami',2,'confermata')", [CAPO]);
+  await A.pg.vai('/prenotazioni/'); await A.pg.click('.tabbar [data-t="ospiti"]'); await A.pg.waitForTimeout(800);
+  if (!(await A.pg.$('[data-unp]'))) throw new Error('doppioni non proposti: ' + (await A.pg.textContent('#main')).slice(0, 300));
+  await A.pg.click('[data-unp]'); await A.pg.waitForTimeout(400); await A.pg.click('#sheet [data-k="0"]'); await A.pg.waitForTimeout(1500);
+  const r = await db("select visite, spesa from pr_ospiti where owner_id=$1 and nome ilike '%russo%'", [CAPO]);
+  if (r.length !== 1 || r[0].visite !== 3) throw new Error('unione: ' + JSON.stringify(r));
+  await A.pg.vai('/prenotazioni/');
+  await A.pg.click('.pr-wd:nth-child(4)'); await A.pg.waitForTimeout(800);
+  if (!(await A.pg.$('#assT'))) throw new Error('niente «Assegna»: ' + (await A.pg.textContent('#main')).slice(0, 400));
+  await A.pg.click('#assT'); await A.pg.waitForTimeout(1500);
+  const t = await db("select tavolo_id from pr_prenotazioni where owner_id=$1 and nome='Assegnami'", [CAPO]);
+  if (!t[0].tavolo_id) throw new Error('tavolo non assegnato');
+});
+
 console.log('Cantina');
 await step('Rottura, carico con costo, inventario, lista e sincronizzazione', async () => {
   await A.pg.vai('/cantina/');

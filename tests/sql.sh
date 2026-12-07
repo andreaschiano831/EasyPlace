@@ -80,6 +80,14 @@ r=$(as $COMMIS commis@x.it "select visite||'/'||spesa from public.pr_ospiti wher
 OL=$(as $CAPO capo@x.it "select id from public.pr_ospiti where nome='Laura Conti' and owner_id='$CAPO'")
 r=$(as $COMMIS commis@x.it "select (s->>'arrivate')||'/'||(s->>'tavolo')||'/'||(s->>'no_show') from (select public.pr_ospite_storia('$OL') s) x"); chk "storia ospite: arrivi, tavolo preferito, no show" "$r" "1/D4/0"
 r=$(as $COMMIS commis@x.it "select jsonb_array_length(public.pr_cerca('$CAPO', 'conti'))||'/'||jsonb_array_length(public.pr_cerca('$CAPO', '555 88'))"); chk "cerca per nome e per telefono" "$r" "1/1"
+# ── prenotazioni v3: no show nelle schede, unire i doppioni ──
+r=$(as $COMMIS commis@x.it "select (x->>'no_show') from jsonb_array_elements((public.pr_stato('$CAPO', current_date, current_date))->'ospiti') x where x->>'nome'='Laura Conti'"); chk "pr_stato: no show della scheda" "$r" "0"
+O1=$(as $CAPO capo@x.it "with i as (insert into public.pr_ospiti(owner_id,nome,telefono,visite,spesa,allergie,tag) values ('$CAPO','Marco Bassi','+39 333 1112223',3,300,'{latte}','{Abituale}') returning id) select id from i")
+O2=$(as $CAPO capo@x.it "with i as (insert into public.pr_ospiti(owner_id,nome,email,visite,spesa,allergie,vip) values ('$CAPO','Bassi Marco','mb@x.it',1,90,'{glutine}',true) returning id) select id from i")
+as $CAPO capo@x.it "insert into public.pr_prenotazioni(owner_id,giorno,nome,coperti,ospite_id,stato) values ('$CAPO',current_date+3,'Bassi',2,'$O2','confermata')" >/dev/null
+r=$(asx $COMMIS commis@x.it "select public.pr_unisci_ospiti('$O1','$O2')" | grep -c "spetta" || true); chk "commis: non unisce le schede" "$r" "1"
+r=$(as $CAPO capo@x.it "select visite||'/'||spesa||'/'||vip||'/'||array_length(allergie,1)||'/'||coalesce(email,'') from public.pr_unisci_ospiti('$O1','$O2')"); chk "schede unite: visite, spesa, VIP, allergie, email" "$r" "4/390.00/true/2/mb@x.it"
+r=$(as $CAPO capo@x.it "select count(*) from public.pr_prenotazioni where ospite_id='$O1'")"/"$(as $CAPO capo@x.it "select count(*) from public.pr_ospiti where id='$O2'"); chk "la prenotazione passa alla scheda che resta" "$r" "1/0"
 r=$(as $COMMIS commis@x.it "select jsonb_array_length((public.pr_stato('$CAPO', current_date, current_date))->'liberano') = (select count(*) from public.sv_sedute where owner_id='$CAPO' and stato<>'chiuso')"); chk "stima dei tavoli che si liberano" "$r" "t"
 r=$(as $COMMIS commis@x.it "select min((x->>'minuti')::int) from jsonb_array_elements((public.pr_stato('$CAPO', current_date, current_date))->'liberano') x where x->>'stato'='conto'"); chk "tavolo al conto: si libera tra 8 minuti" "${r:-8}" "8"
 P2=$(as $CAPO capo@x.it "select id from public.pr_prenotazioni where nome='Greco' and owner_id='$CAPO'")
