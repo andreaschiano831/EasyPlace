@@ -137,7 +137,9 @@
         '<main id="main"></main>' +
         '<nav class="tabbar" aria-label="Sezioni"><a class="tb-mod" href="/" aria-label="Torna ai moduli della sala">' + IC.moduli + '<span>Moduli</span></a>' +
         cfg.tabs.map(function (t) { return '<button type="button" data-t="' + t + '">' + IC['tab_' + t] + '<span>' + (cfg.tabLbl || cfg.titles)[t] + '</span><em class="bdg" style="display:none"></em></button>'; }).join('') +
-        '</nav><div class="toast" id="toast" role="status"></div>';
+        '</nav>';
+    // il toast sta fuori dall'app (che ha il suo z-index): così resta sopra le schede aperte e il suo tasto si tocca
+    if (!document.getElementById('toast')) { var tst = document.createElement('div'); tst.className = 'toast'; tst.id = 'toast'; tst.setAttribute('role', 'status'); document.body.appendChild(tst); }
       qa(document, '.tabbar button[data-t]').forEach(function (b) { b.onclick = function () { K.go(b.dataset.t); }; });
       K.$('syncBtn').onclick = function () { var b = K.$('syncBtn'); b.classList.add('busy'); K.load().then(function () { K.view(); K.toast('Aggiornato'); }).catch(K.fail).then(function () { b.classList.remove('busy'); }); };
       if (K.$('temaBtn')) K.$('temaBtn').onclick = function () { window.WLTema.open(this); };

@@ -165,6 +165,18 @@
   /* ══════════════ STATO DEI TAVOLI ══════════════ */
   function sedutaDi(t) { return S.sedute.filter(function (s) { return s.tavolo_id === t.id && s.stato !== 'chiuso'; })[0] || null; }
   function righeDi(s) { return s ? S.righe.filter(function (r) { return r.seduta_id === s.id; }) : []; }
+  // v3: il coperto (la voce della carta segnata «coperto»), il valore di una riga (gli omaggi non si pagano)
+  function copC() { return S.carta.filter(function (c) { return c.coperto; })[0] || null; }
+  function isCop(r) { var c = copC(); return !!(c && r.carta_id === c.id); }
+  function val(r) { return r.omaggio ? 0 : r.qta * (+r.prezzo || 0); }
+  function totS(s) { return righeDi(s).reduce(function (a, r) { return a + val(r); }, 0); }
+  function cartaDi(id) { return id ? S.carta.filter(function (c) { return c.id === id; })[0] || null : null; }
+  // quando si libera: dalla durata media dei tavoli di quella misura negli ultimi 60 giorni (o 1h30–2h di base)
+  function durataMedia(n) { var d = (S.oggi && S.oggi.durate) || {}, k = n <= 2 ? '2' : n <= 4 ? '4' : '6'; return +d[k] || (k === '2' ? 90 : k === '4' ? 105 : 120); }
+  function liberaAlle(s) { var a = s.stato === 'conto' ? 0 : new Date(s.aperta_il).getTime() + durataMedia(s.coperti) * 60000; return new Date(Math.max(Date.now() + 10 * 60000, a)); }
+  function prossimaPren(t) { return (S.pren || []).filter(function (p) { return p.tavolo_id === t.id && minutiA(p.ora) > 0; }).sort(function (a, b) { return String(a.ora).localeCompare(String(b.ora)); })[0] || null; }
+  // minuti che la prossima prenotazione su questo tavolo rischia di aspettare (0 se si libera in tempo)
+  function conflitto(s, t) { var p = prossimaPren(t); if (!p) return 0; var w = Math.round((liberaAlle(s).getTime() - Date.now()) / 60000) - minutiA(p.ora); return w > 0 ? w : 0; }
   function zonaDi(id) { return S.zone.filter(function (z) { return z.id === id; })[0] || null; }
   // il ritmo della sala oggi: minuti medi tra una uscita e la successiva (dal database, sui tavoli di oggi)
   function ritmo() { return +(S.oggi && S.oggi.tra_uscite) || 0; }
@@ -298,7 +310,9 @@
       '<nav class="tabbar" aria-label="Sezioni">' +
         '<a class="tb-mod" href="/" aria-label="Torna ai moduli della sala">' + IC.moduli + '<span>Moduli</span></a>' +
         TABS.map(function (t) { return '<button type="button" data-t="' + t + '">' + IC[t] + '<span>' + TITLES[t] + '</span><em class="bdg" style="display:none"></em></button>'; }).join('') +
-      '</nav><div class="toast" id="toast" role="status"></div>';
+      '</nav>';
+    // il toast sta fuori dall'app (che ha il suo z-index): così resta sopra le schede aperte e il suo tasto si tocca
+    if (!document.getElementById('toast')) { var tst = document.createElement('div'); tst.className = 'toast'; tst.id = 'toast'; tst.setAttribute('role', 'status'); document.body.appendChild(tst); }
     qa(document, '.tabbar button[data-t]').forEach(function (b) { b.onclick = function () { go(b.dataset.t); }; });
     $('syncBtn').onclick = function () { var b = $('syncBtn'); b.classList.add('busy'); load().then(function () { view(); toast('Aggiornato'); }).catch(fail).then(function () { b.classList.remove('busy'); }); };
     if ($('temaBtn')) $('temaBtn').onclick = function () { window.WLTema.open(this); };
@@ -327,9 +341,10 @@
   function toast(msg, bad, act) {
     var t = $('toast'); if (!t) return;
     t.className = 'toast on' + (bad ? ' bad' : '');
-    t.innerHTML = '<span>' + esc(msg) + '</span>' + (act ? '<button type="button">' + esc(act.label) + '</button>' : '');
-    if (act) t.querySelector('button').onclick = function () { t.className = 'toast'; act.fn(); };
-    clearTimeout(tTimer); tTimer = setTimeout(function () { t.className = 'toast'; }, act ? 6000 : 2800);
+    var acts = act ? [].concat(act) : [];
+    t.innerHTML = '<span>' + esc(msg) + '</span>' + acts.map(function (a, i) { return '<button type="button" data-ta="' + i + '">' + esc(a.label) + '</button>'; }).join('');
+    acts.forEach(function (a, i) { t.querySelector('[data-ta="' + i + '"]').onclick = function () { t.className = 'toast'; a.fn(); }; });
+    clearTimeout(tTimer); tTimer = setTimeout(function () { t.className = 'toast'; }, acts.length ? 6000 : 2800);
   }
   function sheet(html, mount, opt) {
     closeSheet(true);
@@ -438,6 +453,7 @@
       '<span class="sp-top"><b>' + esc(t.num) + '</b>' + (s ? '<small>' + s.coperti + IC.user + '</small>' : '<small>' + t.posti + ' p.</small>') + (corto && (t.forma === 'rettangolo' || t.forma === 'lungo') ? '<small class="sp-nm">' + esc(corto) + '</small>' : '') + (s ? dots(st.rr) : '') + '</span>' +
       (st.at && s ? '<span class="sp-tm">' + dur(st.at) + '</span>' : st.p ? '<span class="sp-tm pr">' + esc(String(st.p.ora).slice(0, 5)) + '</span>' : '') +
       (al ? '<span class="sp-al" title="Allergie">!</span>' : '') +
+      (s && conflitto(s, t) ? '<span class="sp-cf" title="La prenotazione dopo rischia di aspettare">⏱</span>' : '') +
       '</button>';
   }
   function bindSala(el) {
@@ -606,15 +622,19 @@
     var t = S.tavoli.filter(function (x) { return x.id === tid; })[0], st = t && statoTavolo(t), s = st && st.s;
     var body = q(sh, '.sh-body'), foot = q(sh, '.sh-foot');
     if (!s) { closeSheet(); return; }
-    var rr = righeDi(s), z = zonaDi(t.zona_id), tot = rr.reduce(function (a, r) { return a + r.qta * (+r.prezzo || 0); }, 0);
-    var porte = {}; rr.forEach(function (r) { (porte[r.portata] = porte[r.portata] || []).push(r); });
+    var rr = righeDi(s), z = zonaDi(t.zona_id), tot = totS(s), cop = rr.filter(isCop)[0];
+    var porte = {}; rr.forEach(function (r) { if (!isCop(r)) (porte[r.portata] = porte[r.portata] || []).push(r); });
     var keys = Object.keys(porte).map(Number).sort(function (a, b) { return a - b; });
     var sy = body.scrollTop;
     body.innerHTML =
       '<div class="sp-sh-hd st-' + st.k + '"><div><small class="sp-k">' + esc(z ? z.nome : 'Sala') + (t.rango ? ' · ' + esc(t.rango) : '') + ' · aperto alle ' + hhmm(s.aperta_il) + '</small>' +
       '<h3 class="fd sp-h">Tavolo ' + esc(t.num) + (s.nome ? ' <em>' + esc(s.nome) + '</em>' : '') + '</h3></div>' +
       '<span class="sp-stato"><i></i>' + esc(st.l) + (st.at ? ' · ' + dur(st.at) : '') + '</span></div>' +
-      '<div class="sp-facts"><button type="button" id="eCop">' + IC.user + '<b>' + s.coperti + '</b> coperti</button><span>' + IC.euro + '<b>' + eur(tot) + '</b></span>' + (s.coperti > 1 && tot ? '<span>' + eur(Math.round(tot / s.coperti * 100) / 100) + ' a testa</span>' : '') + (s.camera ? '<span class="sp-cam">🛎 camera <b>' + esc(s.camera) + '</b></span>' : '') + '</div>' +
+      '<div class="sp-facts"><button type="button" id="eCop">' + IC.user + '<b>' + s.coperti + '</b> coperti</button><span>' + IC.euro + '<b>' + eur(tot) + '</b></span>' + (s.coperti > 1 && tot ? '<span>' + eur(Math.round(tot / s.coperti * 100) / 100) + ' a testa</span>' : '') + (s.camera ? '<span class="sp-cam">🛎 camera <b>' + esc(s.camera) + '</b></span>' : '') +
+      (cop ? '<button type="button" class="sp-copb" data-r="' + cop.id + '">coperto ' + (cop.omaggio ? 'offerto' : eur(val(cop))) + '</button>' : '') +
+      '<span class="sp-lib">si libera verso le <b>' + hhmm(liberaAlle(s).toISOString()) + '</b></span></div>' +
+      (conflitto(s, t) ? (function (p) { return '<div class="sp-alw sp-cfw">' + IC.warn + '<span><b>Prenotato alle ' + esc(String(p.ora).slice(0, 5)) + '</b> per ' + esc(p.nome) + ' (' + p.coperti + '): rischia di aspettare circa ' + conflitto(s, t) + '′. Valuta un altro tavolo per loro.</span></div>'; })(prossimaPren(t)) : '') +
+      ospHTML(s) +
       (s.allergie && s.allergie.length ? '<div class="sp-alw">' + IC.warn + '<span><b>Allergie:</b> ' + s.allergie.map(esc).join(', ') + '</span></div>' : '') +
       (s.note ? '<p class="sp-note">' + esc(s.note) + '</p>' : '') +
       (uscite(rr).length > 1 ? '<div class="sp-prog" aria-label="Avanzamento delle uscite">' + uscite(rr).map(function (x) { return '<span class="u-' + x.k + '"><i></i>' + portataBreve(x.p) + '</span>'; }).join('') + '</div>' : '') +
@@ -623,10 +643,11 @@
         var act = att ? '<button type="button" class="btn sm pri sp-mar" data-mar="' + p + '">' + IC.fire + 'Marcia</button>' : mar ? '<button type="button" class="btn sm okb" data-srv="' + p + '">' + IC.check + 'Servita</button>' : '<span class="sp-done">' + IC.check + 'servita</span>';
         var ag = p === 0 ? '' : list.reduce(function (a, r) { return !a || (r.marcia_il && r.marcia_il < a) ? r.marcia_il : a; }, null);
         var tk = p > 0 ? '<button type="button" class="icb sp-tk" data-tk="' + p + '" aria-label="Ticket della ' + portataLbl(p) + ' per la cucina">' + IC.print + '</button>' : '';
-        return '<section class="sp-por' + (att ? ' att' : mar ? ' mar' : ' srv') + '"><header><b>' + portataLbl(p) + '</b>' + (mar && ag ? '<small>in marcia da ' + dur(ag) + '</small>' : '') + tk + act + '</header>' +
+        var rip = p === 0 && s.stato !== 'conto' ? '<button type="button" class="btn sm sp-rip" id="rip" title="Ripeti l’ultimo giro di bevande">↻ Ancora</button>' : '';
+        return '<section class="sp-por' + (att ? ' att' : mar ? ' mar' : ' srv') + '"><header><b>' + portataLbl(p) + '</b>' + (mar && ag ? '<small>in marcia da ' + dur(ag) + '</small>' : '') + tk + rip + act + '</header>' +
           list.map(function (r) {
             var al = allergRiga(r, s);
-            return '<button type="button" class="sp-r r-' + r.stato + '" data-r="' + r.id + '"><span class="sp-q">' + r.qta + '×</span><span class="sp-n">' + (r.posto ? '<em class="sp-ps">P' + r.posto + '</em>' : '') + esc(r.nome) + (r.note ? '<small>' + esc(r.note) + '</small>' : '') + (al.length ? '<small class="bad">' + IC.warn + ' contiene ' + al.map(esc).join(', ') + '</small>' : '') + '</span><span class="sp-p">' + (r.prezzo != null ? eur(r.qta * r.prezzo) : '') + '</span></button>';
+            return '<button type="button" class="sp-r r-' + r.stato + '" data-r="' + r.id + '"><span class="sp-q">' + r.qta + '×</span><span class="sp-n">' + (r.posto ? '<em class="sp-ps">P' + r.posto + '</em>' : '') + esc(r.nome) + (r.note ? '<small>' + esc(r.note) + '</small>' : '') + (al.length ? '<small class="bad">' + IC.warn + ' contiene ' + al.map(esc).join(', ') + '</small>' : '') + (r.omaggio ? '<small class="sp-om">offerto · ' + esc(r.omaggio) + '</small>' : '') + '</span><span class="sp-p">' + (r.omaggio && r.prezzo != null ? '<s>' + eur(r.qta * r.prezzo) + '</s>' : r.prezzo != null && !(+r.prezzo === 0 && /^Percorso · /.test(r.note || '')) ? eur(r.qta * r.prezzo) : '') + '</span></button>';
           }).join('') + '</section>';
       }).join('') : '<div class="sp-none"><p>Nessuna comanda ancora.</p></div>');
     var lead = canLead();
@@ -636,7 +657,8 @@
       : '<div class="sp-ft"><button class="btn pri" id="addC">' + IC.plus + 'Comanda</button><button class="btn" id="conto">' + IC.euro + 'Conto</button><button class="btn icb" id="more" aria-label="Altro">⋯</button></div>';
     body.scrollTop = sy;
     qa(body, '[data-mar]').forEach(function (b) { b.onclick = function () { marcia(s, +b.dataset.mar); }; });
-    qa(body, '[data-srv]').forEach(function (b) { b.onclick = function () { b.disabled = true; vib(); rpc('sv_servito', { p_seduta: s.id, p_portata: +b.dataset.srv }).then(function () { righeDi(s).forEach(function (r) { if (r.portata === +b.dataset.srv) { r.stato = 'servito'; r.servito_il = new Date().toISOString(); } }); soft(); return load(); }).then(soft).catch(fail); }; });
+    qa(body, '[data-srv]').forEach(function (b) { b.onclick = function () { b.disabled = true; servita(s, +b.dataset.srv); }; });
+    if (q(body, '#rip')) q(body, '#rip').onclick = function () { ripeti(s, t); };
     qa(body, '[data-r]').forEach(function (b) { b.onclick = function () { rigaSheet(s, rr.filter(function (r) { return r.id === b.dataset.r; })[0], t.id); }; });
     qa(body, '[data-tk]').forEach(function (b) { b.onclick = function () { ticketSheet(s, t, +b.dataset.tk); }; });
     if ($('preC')) $('preC').onclick = function () { preconto(s, t); };
@@ -656,14 +678,105 @@
     var c = S.carta.filter(function (x) { return x.id === r.carta_id; })[0]; if (!c) return [];
     return (c.allergeni || []).filter(function (a) { return s.allergie.indexOf(a) > -1; });
   }
-  function marcia(s, p) {
+  function marcia(s, p, o) {
     vib(14);
-    var now = new Date().toISOString();
-    righeDi(s).forEach(function (r) { if (r.stato === 'attesa' && r.portata <= p) { r.stato = 'marcia'; r.marcia_il = now; } });
+    var now = new Date().toISOString(), ids = [], pm = s.portata_marcia, mi = s.marcia_il;
+    righeDi(s).forEach(function (r) { if (r.stato === 'attesa' && r.portata <= p) { r.stato = 'marcia'; r.marcia_il = now; ids.push(r.id); } });
     soft();
     var t = S.tavoli.filter(function (x) { return x.id === s.tavolo_id; })[0] || { num: s.tavolo_num };
     if (p > 0 && lsGet('sv_tk_auto:' + S.ws)) stampa(ticketHTML(s, p));
-    rpc('sv_marcia', { p_seduta: s.id, p_portata: p }).then(function (n) { toast(portataLbl(p) + ' in marcia' + (n ? ' · ' + n + (n === 1 ? ' piatto' : ' piatti') : ''), false, p > 0 ? { label: 'Ticket', fn: function () { ticketSheet(s, t, p); } } : null); return load(); }).then(soft).catch(function (e) { fail(e); load().then(soft); });
+    return rpc('sv_marcia', { p_seduta: s.id, p_portata: p }).then(function (n) {
+      var und = { label: 'Annulla', fn: o && o.undo ? o.undo : function () { annullaMarcia(s, ids, pm, mi); } };
+      toast(o && o.msg ? o.msg : portataLbl(p) + ' in marcia' + (n ? ' · ' + n + (n === 1 ? ' piatto' : ' piatti') : ''), false, [und].concat(p > 0 ? [{ label: 'Ticket', fn: function () { ticketSheet(s, t, p); } }] : []));
+      return load();
+    }).then(soft).catch(function (e) { fail(e); load().then(soft); });
+  }
+  /* ── annullare subito dopo: marcia, servita, riga tolta, comanda battuta ── */
+  function patchRighe(ids, body) { return rest('sv_righe?id=in.(' + ids.join(',') + ')', { method: 'PATCH', headers: { Prefer: 'return=minimal' }, body: body }); }
+  function annullaMarcia(s, ids, pm, mi) {
+    if (!ids.length) return;
+    righeDi(s).forEach(function (r) { if (ids.indexOf(r.id) > -1) { r.stato = 'attesa'; r.marcia_il = null; } });
+    s.portata_marcia = pm || 0; s.marcia_il = mi || null; soft();
+    patchRighe(ids, { stato: 'attesa', marcia_il: null })
+      .then(function () { return rest('sv_sedute?id=eq.' + s.id, { method: 'PATCH', headers: { Prefer: 'return=minimal' }, body: { portata_marcia: pm || 0, marcia_il: mi || null } }); })
+      .then(function () { toast('Marcia annullata'); return load(); }).then(soft).catch(fail);
+  }
+  function servita(s, p) {
+    vib();
+    var prima = righeDi(s).filter(function (r) { return r.portata === p && r.stato !== 'servito'; }).map(function (r) { return { r: r, stato: r.stato, mi: r.marcia_il }; });
+    var now = new Date().toISOString();
+    prima.forEach(function (x) { x.r.stato = 'servito'; x.r.servito_il = now; x.r.marcia_il = x.r.marcia_il || now; }); soft();
+    rpc('sv_servito', { p_seduta: s.id, p_portata: p }).then(function () {
+      toast(portataLbl(p) + ' servita', false, { label: 'Annulla', fn: function () {
+        prima.forEach(function (x) { x.r.stato = x.stato; x.r.servito_il = null; x.r.marcia_il = x.mi; }); soft();
+        var m = prima.filter(function (x) { return x.stato === 'marcia'; }).map(function (x) { return x.r.id; }), a = prima.filter(function (x) { return x.stato === 'attesa'; }).map(function (x) { return x.r.id; });
+        Promise.all([m.length ? patchRighe(m, { stato: 'marcia', servito_il: null }) : null, a.length ? patchRighe(a, { stato: 'attesa', servito_il: null, marcia_il: null }) : null])
+          .then(function () { toast('Di nuovo in marcia'); return load(); }).then(soft).catch(fail);
+      } });
+      return load();
+    }).then(soft).catch(function (e) { fail(e); load().then(soft); });
+  }
+  // ripeti il giro: le bevande battute insieme all'ultima (entro 3 minuti), di nuovo in comanda e subito in marcia
+  function ultimoGiro(s) {
+    var l = righeDi(s).filter(function (r) { return r.portata === 0 && !isCop(r) && !/^Percorso · /.test(r.note || ''); }); if (!l.length) return [];
+    var t0 = Math.max.apply(null, l.map(function (r) { return new Date(r.created_at).getTime(); }));
+    return l.filter(function (r) { return t0 - new Date(r.created_at).getTime() < 180000; });
+  }
+  function ripeti(s, t) {
+    var g = ultimoGiro(s), fuori = [];
+    var items = g.filter(function (r) { var c = cartaDi(r.carta_id); if (c && (c.attivo === false || (c.rimasti != null && c.rimasti < r.qta))) { fuori.push(r.nome); return false; } return true; })
+      .map(function (r) { return { carta_id: r.carta_id, nome: r.nome, qta: r.qta, prezzo: r.prezzo, portata: 0, posto: r.posto, note: r.note }; });
+    if (!items.length) { toast(g.length ? 'Finito: ' + fuori.join(', ') : 'Nessun giro da ripetere', true); return; }
+    aggiungi(s, items, t.id, 0, { msg: 'Di nuovo: ' + items.map(function (b) { return b.qta + '× ' + b.nome; }).join(', ') + (fuori.length ? ' · finito ' + fuori.join(', ') : '') });
+  }
+  /* ── l'ospite del tavolo (dalla prenotazione): visite, preferenze, occasione, cosa prende di solito ── */
+  function ospiteDi(s) {
+    S.ospT = S.ospT || {};
+    if (S.ospT[s.id] !== undefined) return S.ospT[s.id];
+    S.ospT[s.id] = null;
+    var m = lsGet('wl_core_mods:' + S.ws); if (m && m.prenotazioni === false) return null;
+    rawRest('pr_prenotazioni?select=id,ospite_id,occasione,tipo,note&seduta_id=eq.' + s.id + '&limit=1').then(function (p) {
+      p = p && p[0]; if (!p) return;
+      if (!p.ospite_id) { S.ospT[s.id] = { p: p }; soft(); return; }
+      return Promise.all([rawRest('pr_ospiti?select=id,nome,visite,ultima_visita,preferenze,vip,note&id=eq.' + p.ospite_id), rpc('pr_ospite_storia', { p_ospite: p.ospite_id }).catch(function () { return null; })])
+        .then(function (r) { S.ospT[s.id] = { p: p, o: (r[0] || [])[0] || {}, st: r[1] || {} }; soft(); });
+    }).catch(function () {});
+    return null;
+  }
+  function ospHTML(s) {
+    var x = ospiteDi(s); if (!x) return '';
+    var p = x.p || {}, o = x.o || {}, st = x.st || {}, b = [];
+    if (o.vip || p.tipo === 'vip') b.push('<b class="sp-vip">VIP</b>');
+    if (x.o) b.push(+o.visite ? (+o.visite + 1) + 'ª visita' + (o.ultima_visita ? ' · ultima il ' + new Date(o.ultima_visita).toLocaleDateString('it-IT', { day: 'numeric', month: 'short' }) : '') : 'prima volta');
+    if (+st.no_show) b.push('<span class="bad">' + st.no_show + ' no show</span>');
+    if (p.occasione) b.push('🎉 ' + esc(p.occasione));
+    var abit = (st.piatti || []).slice(0, 3).map(function (z) { return z.nome; }).concat((st.bevande || []).slice(0, 2).map(function (z) { return z.nome; }));
+    var righe = [o.preferenze ? '<small><b>Preferenze</b> ' + esc(o.preferenze) + '</small>' : '', abit.length ? '<small><b>Di solito</b> ' + abit.map(esc).join(', ') + '</small>' : '', o.note ? '<small>' + esc(o.note) + '</small>' : ''].filter(Boolean).join('');
+    if (!b.length && !righe) return '';
+    return '<div class="sp-osp"><div>' + b.join(' · ') + '</div>' + righe + '</div>';
+  }
+  /* ── il diario del tavolo: cosa è successo e quanto è passato tra una cosa e l'altra ── */
+  function diarioSheet(s, t) {
+    var ev = [{ at: s.aperta_il, txt: 'Aperto · ' + s.coperti + ' coperti' + (s.nome ? ' · ' + s.nome : '') }];
+    var rr = righeDi(s).filter(function (r) { return !isCop(r) && !(/^Percorso · /.test(r.note || '') && +r.prezzo === 0); }), com = {};
+    rr.forEach(function (r) { var k = String(r.created_at).slice(0, 16); (com[k] = com[k] || []).push(r); });
+    Object.keys(com).forEach(function (k) { var l = com[k]; ev.push({ at: l[0].created_at, txt: 'Comanda: ' + l.map(function (r) { return r.qta + '× ' + r.nome; }).join(', ') }); });
+    var by = {}; rr.forEach(function (r) { if (r.portata > 0) (by[r.portata] = by[r.portata] || []).push(r); });
+    Object.keys(by).forEach(function (p) {
+      var l = by[p], m = l.map(function (r) { return r.marcia_il; }).filter(Boolean).sort()[0], sv = l.every(function (r) { return r.servito_il; }) ? l.map(function (r) { return r.servito_il; }).sort().pop() : null;
+      if (m) ev.push({ at: m, txt: portataLbl(+p) + ' in marcia', k: 'm' });
+      if (sv) ev.push({ at: sv, txt: portataLbl(+p) + ' servita', k: 's' });
+    });
+    rr.filter(function (r) { return r.omaggio; }).forEach(function (r) { ev.push({ at: null, txt: 'Offerto: ' + r.qta + '× ' + r.nome + ' (' + r.omaggio + ')' }); });
+    if (s.conto_il) ev.push({ at: s.conto_il, txt: 'Conto chiesto · ' + eur(s.totale != null ? s.totale : totS(s)), k: 'c' });
+    ev.sort(function (a, b) { return !a.at ? 1 : !b.at ? -1 : new Date(a.at) - new Date(b.at); });
+    var prev = null;
+    sheet('<small class="sp-k">Tavolo ' + esc(t.num) + '</small><h3 class="fd sp-h">Diario del tavolo</h3>' +
+      '<p class="hint">A tavola da ' + dur(s.aperta_il) + ' · si libera verso le ' + hhmm(liberaAlle(s).toISOString()) + ' (in media ' + durataMedia(s.coperti) + '′ per ' + (s.coperti <= 2 ? 'due' : s.coperti <= 4 ? 'quattro' : 'tavoli grandi') + ')</p>' +
+      '<ol class="sp-diario">' + ev.map(function (e) {
+        var d = e.at && prev ? Math.round((new Date(e.at) - new Date(prev)) / 60000) : null; if (e.at) prev = e.at;
+        return '<li class="' + (e.k || '') + '"><b>' + (e.at ? hhmm(e.at) : '—') + '</b><span>' + esc(e.txt) + '</span>' + (d != null && d > 0 ? '<small>+' + d + '′</small>' : '') + '</li>';
+      }).join('') + '</ol>', function () {});
   }
   function rigaSheet(s, r, tid) {
     if (!r) return;
@@ -675,6 +788,8 @@
       '<label class="fld"><span>Uscita</span></label>' + seg('rP', r.portata, [0, 1, 2, 3, 4, 5].map(function (p) { return [p, portataBreve(p)]; })) +
       '<label class="fld"><span>Posto al tavolo</span></label>' + seg('rS', d.posto, postiOpz(s)) +
       fld('Nota per la cucina', '<input id="rN" maxlength="120" value="' + esc(r.note || '') + '" placeholder="Senza cipolla, cottura media, mezza porzione…">') + notePills('rNp') +
+      (lead && r.prezzo != null && +r.prezzo > 0 ? (r.omaggio ? '<div class="sp-omb"><span>Offerto · <b>' + esc(r.omaggio) + '</b></span><button type="button" class="btn sm" id="rOmX">Rimetti sul conto</button></div>'
+        : '<label class="fld"><span>Offri (resta in comanda, non va sul conto)</span></label><div class="pills" id="rOm">' + ['Compleanno', 'Attesa lunga', 'Errore', 'Cliente abituale', 'Ospite della casa', 'Altro…'].map(function (m) { return '<button type="button" class="pill" data-om="' + esc(m) + '">' + esc(m) + '</button>'; }).join('') + '</div>') : '') +
       '<div class="row sp-acts"><button class="btn pri" id="rOk">Salva</button>' + (lead || mia ? '<button class="btn danger" id="rDel">' + IC.trash + 'Togli</button>' : '') + '</div>',
     function (sh) {
       bindStepper(sh, 'rQ'); bindSeg(sh, 'rP', function (v) { d.portata = +v; }); bindSeg(sh, 'rS', function (v) { d.posto = +v; });
@@ -687,8 +802,22 @@
       if (q(sh, '#rDel')) q(sh, '#rDel').onclick = function () {
         if (r.stato !== 'attesa' && !confirm(r.nome + ' è già ' + (r.stato === 'marcia' ? 'in marcia' : 'servito') + ': toglierlo dal conto?')) return;
         S.righe = S.righe.filter(function (x) { return x.id !== r.id; });
-        rest('sv_righe?id=eq.' + r.id, { method: 'DELETE' }).then(function () { back(); toast('Tolto ' + r.nome); return load(); }).then(soft).catch(fail);
+        var copia = {}; ['id', 'owner_id', 'seduta_id', 'carta_id', 'nome', 'qta', 'prezzo', 'portata', 'posto', 'note', 'stato', 'created_at', 'created_by', 'marcia_il', 'servito_il'].forEach(function (k) { if (r[k] !== undefined) copia[k] = r[k]; });
+        if (r.omaggio) copia.omaggio = r.omaggio;
+        rest('sv_righe?id=eq.' + r.id, { method: 'DELETE' }).then(function () {
+          back(); toast('Tolto ' + r.nome, false, { label: 'Annulla', fn: function () { S.righe.push(r); soft(); rest('sv_righe', { method: 'POST', headers: { Prefer: 'return=minimal' }, body: copia }).then(function () { toast('Rimesso ' + r.nome); return load(); }).then(soft).catch(fail); } });
+          return load();
+        }).then(soft).catch(fail);
       };
+      function offri(m) {
+        rpc('sv_omaggio', { p_riga: r.id, p_motivo: m }).then(function (x) {
+          r.omaggio = x ? x.omaggio : m; back(); vib(8);
+          toast(m == null ? r.nome + ' di nuovo sul conto' : 'Offerto: ' + r.nome, false, m == null ? null : { label: 'Annulla', fn: function () { rpc('sv_omaggio', { p_riga: r.id, p_motivo: null }).then(function () { r.omaggio = null; return load(); }).then(soft).catch(fail); } });
+          return load();
+        }).then(soft).catch(fail);
+      }
+      qa(sh, '[data-om]').forEach(function (b) { b.onclick = function () { var m = b.dataset.om; if (m === 'Altro…') { m = prompt('Perché lo offrite?', ''); if (m == null) return; m = m.trim() || 'Offerto'; } offri(m); }; });
+      if (q(sh, '#rOmX')) q(sh, '#rOmX').onclick = function () { offri(null); };
     });
     function back() { closeSheet(true); tavoloSheet(tid); }
     return w;
@@ -718,6 +847,7 @@
       '<button type="button" id="aUn">' + IC.link + '<span><b>Unisci con un altro tavolo</b><small>tavoli avvicinati, amici arrivati dopo</small></span></button>' +
       '<button type="button" id="aSr">' + IC.split + '<span><b>Sposta alcuni piatti</b><small>su un altro tavolo aperto</small></span></button>' +
       '<button type="button" id="aPc">' + IC.print + '<span><b>Pre-conto</b><small>da stampare o mandare</small></span></button>' +
+      '<button type="button" id="aDi">' + IC.comande + '<span><b>Diario del tavolo</b><small>aperto alle ' + hhmm(s.aperta_il) + ' · comande, marce e minuti tra le uscite</small></span></button>' +
       '<button type="button" id="aFc">' + IC.plus + '<span><b>Fuori carta</b><small>un piatto o una bevanda che non è in carta</small></span></button>' +
       '<button type="button" id="aCh">' + IC.check + '<span><b>Chiudi il tavolo</b><small>conto pagato o tavolo da liberare</small></span></button></div>' +
       '<div id="spList" class="sp-sposta" hidden>' + S.zone.map(function (z) {
@@ -731,7 +861,8 @@
       q(sh, '#aUn').onclick = function () { unisciSheet(s, t); };
       q(sh, '#aSr').onclick = function () { spostaPiatti(s, t); };
       q(sh, '#aPc').onclick = function () { preconto(s, t); };
-      q(sh, '#aCh').onclick = function () { chiudiSheet(s, t, righeDi(s).reduce(function (a, r) { return a + r.qta * (+r.prezzo || 0); }, 0)); };
+      q(sh, '#aDi').onclick = function () { diarioSheet(s, t); };
+      q(sh, '#aCh').onclick = function () { chiudiSheet(s, t, totS(s)); };
       qa(sh, '[data-to]').forEach(function (b) {
         b.onclick = function () {
           var to = S.tavoli.filter(function (x) { return x.id === b.dataset.to; })[0];
@@ -761,7 +892,7 @@
   function perPosto(s, netto, tot) {
     var n = Math.max(1, +s.coperti || 1), quote = [], comune = 0, f = tot ? netto / tot : 1;
     for (var i = 1; i <= n; i++) quote.push(0);
-    righeDi(s).forEach(function (r) { var v = r.qta * (+r.prezzo || 0); if (r.posto && r.posto <= n) quote[r.posto - 1] += v; else comune += v; });
+    righeDi(s).forEach(function (r) { var v = val(r); if (r.posto && r.posto <= n) quote[r.posto - 1] += v; else comune += v; });
     return quote.map(function (v) { return Math.round((v + comune / n) * f * 100) / 100; });
   }
   function chiudiSheet(s, t, tot) {
@@ -813,7 +944,7 @@
     // il pasto e il giorno sono quelli dell'apertura del tavolo (una cena chiusa dopo mezzanotte resta la cena di ieri)
     var ap = s.aperta_il ? new Date(s.aperta_il) : new Date(), p2 = function (n) { return (n < 10 ? '0' : '') + n; };
     var g = ap.getFullYear() + '-' + p2(ap.getMonth() + 1) + '-' + p2(ap.getDate()), pr = ap.getHours() < 16 ? 'pranzo' : 'cena';
-    var bev = Math.round(righeDi(s).filter(function (r) { return +r.portata === 0; }).reduce(function (a, r) { return a + r.qta * (+r.prezzo || 0); }, 0) * 100) / 100;
+    var bev = Math.round(righeDi(s).filter(function (r) { return +r.portata === 0; }).reduce(function (a, r) { return a + val(r); }, 0) * 100) / 100;
     sheet('<small class="sp-k">Tavolo ' + esc(t.num) + ' · ' + eur(dovuto) + '</small><h3 class="fd sp-h">Addebita in camera</h3><div class="sp-rc-wait"><span class="spin"></span><p>Cerco gli ospiti in casa…</p></div>', function (sh) {
       rpc('os_in_casa', { p_owner: S.ws, p_giorno: g }).then(function (l) {
         l = l || [];
@@ -894,9 +1025,9 @@
     });
   }
   function precontoTesto(s, t, o) {
-    var rr = righeDi(s), tot = rr.reduce(function (a, r) { return a + r.qta * (+r.prezzo || 0); }, 0), nt = o && o.netto != null ? o.netto : tot;
+    var rr = righeDi(s), tot = totS(s), nt = o && o.netto != null ? o.netto : tot;
     var x = (S.kname || '') + '\nTavolo ' + t.num + (s.nome ? ' · ' + s.nome : '') + ' · ' + s.coperti + ' coperti\n' + new Date().toLocaleDateString('it-IT') + ' ' + oraBreve() + '\n------------------------------\n';
-    x += rr.map(function (r) { return r.qta + '× ' + r.nome + (r.prezzo != null ? '  ' + eur(r.qta * r.prezzo) : ''); }).join('\n') + '\n------------------------------\n';
+    x += rr.filter(function (r) { return !(+r.prezzo === 0 && /^Percorso · /.test(r.note || '')); }).map(function (r) { return r.qta + '× ' + r.nome + (r.omaggio ? '  offerto' : r.prezzo != null ? '  ' + eur(r.qta * r.prezzo) : ''); }).join('\n') + '\n------------------------------\n';
     if (nt !== tot) x += 'Totale ' + eur(tot) + '\nSconto ' + eur(tot - nt) + '\n';
     x += 'DA PAGARE ' + eur(nt) + '\n';
     if (o && o.modo === 'romana') x += 'Alla romana in ' + o.n + ': ' + eur(Math.round(nt / o.n * 100) / 100) + ' a testa\n';
@@ -987,7 +1118,7 @@
   function cartaPicker(s) {
     var basket = [], qq = '', posto = 0;
     var t = S.tavoli.filter(function (x) { return x.id === s.tavolo_id; })[0] || {};
-    var attivi = S.carta.filter(function (c) { return c.attivo !== false; });
+    var attivi = S.carta.filter(function (c) { return c.attivo !== false && !c.coperto; });
     var top = topVenduti(), tops = attivi.filter(function (c) { return top[c.id]; }).sort(function (a, b) { return top[b.id] - top[a.id]; }).slice(0, 8);
     var cats = []; attivi.forEach(function (c) { if (cats.indexOf(c.categoria) < 0) cats.push(c.categoria); });
     var cat = '';
@@ -1012,6 +1143,7 @@
         var x = inB(c);
         var bad = (c.allergeni || []).filter(function (a) { return (s.allergie || []).indexOf(a) > -1; });
         if (bad.length && !quanti(c) && !confirm(c.nome + ' contiene ' + bad.join(', ') + ', segnalato al tavolo. Aggiungerlo lo stesso?')) return;
+        if (c.rimasti != null && quanti(c) >= +c.rimasti) { toast(+c.rimasti ? 'Ne restano solo ' + c.rimasti : c.nome + ' è finito', true); return; }
         vib(6);
         if (x) x.qta++; else basket.push({ carta_id: c.id, nome: c.nome, prezzo: c.prezzo, portata: c.portata, qta: 1, posto: posto || null, note: '' });
         list(); paintFoot(); vini();
@@ -1022,7 +1154,7 @@
           : attivi.filter(function (c) { return !cat || c.categoria === cat; });
         q(sh, '#pL').innerHTML = l.map(function (c) {
           var k = quanti(c), bad = (c.allergeni || []).filter(function (a) { return (s.allergie || []).indexOf(a) > -1; });
-          return '<button type="button" class="sp-it' + (k ? ' on' : '') + (bad.length ? ' bad' : '') + '" data-i="' + c.id + '"><span class="sp-n"><b>' + esc(c.nome) + '</b><small>' + esc(c.categoria) + ' · ' + portataBreve(c.portata) + (bad.length ? ' · contiene ' + bad.map(esc).join(', ') : '') + '</small></span>' +
+          return '<button type="button" class="sp-it' + (k ? ' on' : '') + (bad.length ? ' bad' : '') + '" data-i="' + c.id + '"><span class="sp-n"><b>' + esc(c.nome) + '</b><small>' + esc(c.categoria) + ' · ' + portataBreve(c.portata) + (c.percorso && c.percorso.length ? ' · percorso di ' + c.percorso.length + ' portate' : '') + (c.rimasti != null ? ' · <b class="sp-rim' + (+c.rimasti <= 3 ? ' poco' : '') + '">ne restano ' + c.rimasti + '</b>' : '') + (bad.length ? ' · contiene ' + bad.map(esc).join(', ') : '') + '</small></span>' +
             '<span class="sp-p">' + (c.prezzo != null ? eur(c.prezzo) : '') + '</span>' + (k ? '<span class="sp-cnt">' + k + '</span>' : '<span class="sp-plus">' + IC.plus + '</span>') + '</button>';
         }).join('') || (attivi.length ? '<p class="hint c">Niente con «' + esc(qq) + '».</p>' : '');
         qa(sh, '#pL [data-i]').forEach(function (b) { b.onclick = function () { aggiungiUno(attivi.filter(function (x) { return x.id === b.dataset.i; })[0]); }; });
@@ -1059,9 +1191,17 @@
     }, { tall: true });
   }
   // aggiunge le righe (con id scelti dal telefono: senza rete vanno in coda e partono dopo, senza doppioni)
-  function aggiungi(s, items, tid, fire) {
+  function aggiungi(s, items, tid, fire, o) {
     items = items.filter(function (b) { return b.qta > 0; }); if (!items.length) return;
     var now = new Date().toISOString();
+    // un menu degustazione mette in comanda anche ogni portata del percorso, nella sua uscita (il prezzo resta sul menu)
+    var exp = [];
+    items.forEach(function (b) {
+      exp.push(b);
+      var c = cartaDi(b.carta_id);
+      if (c && c.percorso && c.percorso.length) c.percorso.forEach(function (x, i) { exp.push({ carta_id: null, nome: String(x.nome || x).slice(0, 80), qta: b.qta, prezzo: 0, portata: Math.min(9, +x.portata || i + 1), posto: b.posto, note: 'Percorso · ' + c.nome.slice(0, 100) }); });
+    });
+    items = exp;
     var rows = items.map(function (b) { return { id: uuid(), owner_id: S.ws, seduta_id: s.id, carta_id: b.carta_id || null, nome: b.nome, qta: b.qta, prezzo: b.prezzo == null ? null : b.prezzo, portata: b.portata, posto: b.posto || null, note: (b.note || '').trim() || null, created_by: S.uid }; });
     rows.forEach(function (r) { S.righe.push(Object.assign({ stato: 'attesa', created_at: now }, r)); });
     // i più venduti di questo telefono, per la prossima comanda
@@ -1069,8 +1209,10 @@
     vib(12); closeSheet(true); tavoloSheet(tid); view();
     var n = rows.reduce(function (a, r) { return a + r.qta; }, 0);
     rest('sv_righe', { method: 'POST', headers: { Prefer: 'return=minimal' }, body: rows }).then(function () {
-      if (fire != null) return marcia(s, fire);
-      toast(n + (n === 1 ? ' piatto in comanda' : ' piatti in comanda') + ' · tavolo ' + s.tavolo_num);
+      var ids = rows.map(function (r) { return r.id; });
+      function togli() { S.righe = S.righe.filter(function (r) { return ids.indexOf(r.id) < 0; }); soft(); rest('sv_righe?id=in.(' + ids.join(',') + ')', { method: 'DELETE' }).then(function () { toast('Comanda annullata'); return load(); }).then(soft).catch(fail); }
+      if (fire != null) return marcia(s, fire, o && o.msg ? { msg: o.msg, undo: togli } : null);
+      toast((o && o.msg) || (n + (n === 1 ? ' piatto in comanda' : ' piatti in comanda') + ' · tavolo ' + s.tavolo_num), false, { label: 'Annulla', fn: togli });
       return load().then(soft);
     }).catch(function (e) { fail(e); load().then(soft); });
   }
@@ -1083,8 +1225,8 @@
     if (S.mio && S.mioRango) list.sort(function (a, b) { return (a.t.rango === S.mioRango ? 0 : 1) - (b.t.rango === S.mioRango ? 0 : 1); });
     var gruppi = [['Adesso', list.filter(function (x) { return x.st.urg || x.st.k === 'conto' || x.st.k === 'seduto' || x.st.k === 'attesa'; })], ['In corso', list.filter(function (x) { return !x.st.urg && (x.st.k === 'marcia' || x.st.k === 'servito'); })], ['Da riapparecchiare', list.filter(function (x) { return x.st.k === 'sporco'; })]];
     if (!list.length) { el.innerHTML = '<div class="empty"><div class="em-ic">' + IC.comande + '</div><h3 class="fd">Sala tranquilla</h3><p>Nessun tavolo aperto. Apri un tavolo dalla mappa e le comande compaiono qui, in ordine di urgenza.</p><button class="btn pri" id="toSala">' + IC.sala + 'Vai alla sala</button></div>'; q(el, '#toSala').onclick = function () { go('sala'); }; return; }
-    var mv = mosse(), lenti = list.filter(function (x) { return x.st.lento; }).length;
-    el.innerHTML = (ritmo() || lenti ? '<div class="sp-ritmo">' + IC.fire + '<span>' + (ritmo() ? 'Oggi una uscita ogni <b>' + ritmo() + '′</b>' : 'Ritmo di oggi: ancora da misurare') + (lenti ? ' · <b class="bad">' + lenti + (lenti === 1 ? ' tavolo lento' : ' tavoli lenti') + '</b> in cucina' : '') + '</span></div>' : '') + mosseHTML(mv) + gruppi.map(function (g) {
+    var mv = mosse(), lenti = list.filter(function (x) { return x.st.lento; }).length, tutto = tuttoInsieme();
+    el.innerHTML = (ritmo() || lenti ? '<div class="sp-ritmo">' + IC.fire + '<span>' + (ritmo() ? 'Oggi una uscita ogni <b>' + ritmo() + '′</b>' : 'Ritmo di oggi: ancora da misurare') + (lenti ? ' · <b class="bad">' + lenti + (lenti === 1 ? ' tavolo lento' : ' tavoli lenti') + '</b> in cucina' : '') + '</span></div>' : '') + mosseHTML(mv) + tuttoHTML(tutto) + gruppi.map(function (g) {
       if (!g[1].length) return '';
       return '<h3 class="h3">' + g[0] + '<small>' + g[1].length + '</small></h3><div class="sp-cards">' + g[1].map(function (x) {
         var t = x.t, st = x.st, s = st.s, z = zonaDi(t.zona_id);
@@ -1097,10 +1239,30 @@
       }).join('') + '</div>';
     }).join('');
     bindMosse(el, mv);
+    var dt = q(el, '#spAll'); if (dt) dt.ontoggle = function () { lsSet('sv_all:' + S.ws, dt.open); };
     qa(el, '[data-open]').forEach(function (c) { c.onclick = function (e) { if (e.target.closest('button')) return; tavoloSheet(c.dataset.open); }; });
     qa(el, '[data-fire]').forEach(function (b) { b.onclick = function () { var s = S.sedute.filter(function (x) { return x.id === b.dataset.fire; })[0]; if (s) marcia(s, +b.dataset.p); }; });
     qa(el, '[data-com]').forEach(function (b) { b.onclick = function () { var t = S.tavoli.filter(function (x) { return x.id === b.dataset.com; })[0], s = t && sedutaDi(t); if (s) { tavoloSheet(t.id); cartaPicker(s); } }; });
     qa(el, '[data-pronto]').forEach(function (b) { b.onclick = function () { var t = S.tavoli.filter(function (x) { return x.id === b.dataset.pronto; })[0]; t.da_riapparecchiare = false; view(); rpc('sv_riapparecchia', { p_tavolo: t.id, p_da_fare: false }).then(function () { toast('Tavolo ' + t.num + ' pronto'); return load(); }).then(soft).catch(fail); }; });
+  }
+
+  // «tutto insieme» (come il pass della cucina): quanti di ogni piatto sono in marcia e quanti aspettano la marcia
+  function tuttoInsieme() {
+    var by = {}, ap = {};
+    S.sedute.forEach(function (s) { if (s.stato !== 'chiuso') ap[s.id] = s; });
+    S.righe.forEach(function (r) {
+      if (!ap[r.seduta_id] || r.portata === 0 || r.stato === 'servito' || isCop(r)) return;
+      var b = by[r.nome] = by[r.nome] || { n: r.nome, m: 0, a: 0, t: {} };
+      if (r.stato === 'marcia') b.m += r.qta; else b.a += r.qta;
+      b.t[ap[r.seduta_id].tavolo_num] = 1;
+    });
+    return Object.keys(by).map(function (k) { return by[k]; }).sort(function (a, b) { return b.m - a.m || b.a - a.a || a.n.localeCompare(b.n); });
+  }
+  function tuttoHTML(l) {
+    if (!l.length) return '';
+    var m = l.reduce(function (a, x) { return a + x.m; }, 0), a = l.reduce(function (a2, x) { return a2 + x.a; }, 0);
+    return '<details class="panel sp-all" id="spAll"' + (lsGet('sv_all:' + S.ws) ? ' open' : '') + '><summary><b>Tutto insieme</b><small>' + (m ? m + ' in marcia' : '') + (m && a ? ' · ' : '') + (a ? a + ' da marciare' : '') + '</small></summary>' +
+      l.map(function (x) { return '<div class="sp-allr"><span class="sp-q">' + (x.m + x.a) + '×</span><span class="sp-n">' + esc(x.n) + '<small>' + Object.keys(x.t).map(esc).join(' · ') + '</small></span>' + (x.m ? '<em class="m">' + x.m + ' in marcia</em>' : '') + (x.a ? '<em class="a">' + x.a + ' in attesa</em>' : '') + '</div>'; }).join('') + '</details>';
   }
 
   /* ══════════════ CARTA ══════════════ */
@@ -1115,7 +1277,7 @@
     var byCat = {}; l.forEach(function (c) { (byCat[c.categoria] = byCat[c.categoria] || []).push(c); });
     html += Object.keys(byCat).map(function (k) {
       return '<h3 class="h3">' + esc(k) + '<small>' + byCat[k].length + '</small></h3><div class="panel sp-carta">' + byCat[k].map(function (c) {
-        return '<button type="button" class="sp-ci2' + (c.attivo === false ? ' off' : '') + '" data-ci="' + c.id + '"><span class="sp-n"><b>' + esc(c.nome) + '</b><small>' + portataLbl(c.portata) + ((c.allergeni || []).length ? ' · ' + c.allergeni.map(esc).join(', ') : '') + (c.attivo === false ? ' · non disponibile' : '') + '</small></span><span class="sp-p">' + (c.prezzo != null ? eur(c.prezzo) : '—') + '</span></button>';
+        return '<button type="button" class="sp-ci2' + (c.attivo === false ? ' off' : '') + '" data-ci="' + c.id + '"><span class="sp-n"><b>' + esc(c.nome) + '</b><small>' + (c.coperto ? 'coperto, entra da solo per ogni coperto' : portataLbl(c.portata)) + (c.percorso && c.percorso.length ? ' · percorso di ' + c.percorso.length + ' portate' : '') + (c.rimasti != null ? ' · <b class="sp-rim' + (+c.rimasti <= 3 ? ' poco' : '') + '">ne restano ' + c.rimasti + '</b>' : '') + ((c.allergeni || []).length ? ' · ' + c.allergeni.map(esc).join(', ') : '') + (c.attivo === false ? ' · non disponibile' : '') + '</small></span><span class="sp-p">' + (c.prezzo != null ? eur(c.prezzo) : '—') + '</span></button>';
       }).join('') + '</div>';
     }).join('') || (S.carta.length ? '<p class="hint c">Niente con «' + esc(S.cartaQ) + '».</p>' : '<div class="empty"><div class="em-ic">' + IC.carta + '</div><h3 class="fd">Carta vuota</h3><p>' + (can ? 'Aggiungi le voci una per una o incolla una lista (una per riga, col prezzo in fondo).' : 'Il maître o il sommelier la compileranno presto.') + '</p></div>');
     el.innerHTML = html;
@@ -1136,6 +1298,11 @@
       '<label class="fld"><span>Uscita</span></label>' + seg('kU', d.portata, [0, 1, 2, 3, 4, 5].map(function (p) { return [p, portataBreve(p)]; })) +
       '<label class="fld"><span>Allergeni</span></label>' + allergPills(d.allergeni) +
       '<label class="sp-chk"><input type="checkbox" id="kA"' + (d.attivo !== false ? ' checked' : '') + '> Disponibile stasera</label>' +
+      '<div class="grid2">' + fld('Pezzi stasera', '<input id="kR" inputmode="numeric" value="' + (d.rimasti != null ? d.rimasti : '') + '" placeholder="senza limite">', 'scendono a ogni comanda; a zero è finito') + '</div>' +
+      '<label class="sp-chk"><input type="checkbox" id="kCp"' + (d.coperto ? ' checked' : '') + '> È il coperto: entra da solo al tavolo, uno per coperto</label>' +
+      '<details class="sp-perc"' + (d.percorso && d.percorso.length ? ' open' : '') + '><summary>Menu degustazione: le portate del percorso</summary>' +
+        '<textarea id="kPc" rows="6" placeholder="Una portata per riga, nell’ordine di uscita&#10;Benvenuto dello chef&#10;Crudo di gamberi rossi&#10;Linguine alle vongole&#10;…">' + esc((d.percorso || []).map(function (x) { return x.nome || x; }).join('\n')) + '</textarea>' +
+        '<p class="hint">Battuto al tavolo, mette in comanda ogni portata nella sua uscita (1ª, 2ª…); il prezzo resta sul menu.</p></details>' +
       '<div class="row sp-acts"><button class="btn pri" id="kOk">' + (c ? 'Salva' : 'Aggiungi in carta') + '</button>' + (c ? '<button class="btn danger" id="kDel">' + IC.trash + 'Elimina</button>' : '') + '</div>',
     function (sh) {
       bindSeg(sh, 'kU', function (v) { d.portata = +v; }); bindAllerg(sh, d.allergeni);
@@ -1143,6 +1310,14 @@
       q(sh, '#kOk').onclick = function () {
         var body = { nome: q(sh, '#kN').value.trim(), categoria: q(sh, '#kC').value.trim() || 'Altro', prezzo: num(q(sh, '#kP').value), portata: d.portata, allergeni: d.allergeni, attivo: q(sh, '#kA').checked };
         if (!body.nome) { q(sh, '#kN').focus(); return; }
+        // v3 (solo se il database le ha o se servono): pezzi contati, coperto, percorso
+        var rim = q(sh, '#kR').value.trim(), cp = q(sh, '#kCp').checked, pc = q(sh, '#kPc').value.split(/\n+/).map(function (x) { return x.trim(); }).filter(Boolean).slice(0, 15);
+        var nuove = c ? 'rimasti' in c : 'rimasti' in (S.carta[0] || {});
+        if (nuove || rim !== '') body.rimasti = rim === '' ? null : Math.max(0, Math.round(num(rim) || 0));
+        if (nuove || cp) body.coperto = cp;
+        if (nuove || pc.length) body.percorso = pc.length ? pc.map(function (x, i) { return { nome: x.slice(0, 80), portata: Math.min(9, i + 1) }; }) : null;
+        if (cp && S.carta.some(function (x) { return x.coperto && (!c || x.id !== c.id); })) { toast('C’è già un coperto in carta: togli il segno da quello', true); return; }
+        if (body.rimasti != null && body.rimasti > 0 && c && c.rimasti === 0) body.attivo = true;
         this.disabled = true;
         (c ? rawRest('sv_carta?id=eq.' + c.id, { method: 'PATCH', headers: { Prefer: 'return=minimal' }, body: body }) : rawRest('sv_carta', { method: 'POST', headers: { Prefer: 'return=minimal' }, body: Object.assign({ owner_id: S.ws, ordine: S.carta.length + 1 }, body) }))
           .then(function () { closeSheet(); toast(c ? 'Salvato' : body.nome + ' in carta'); return load(); }).then(view).catch(function (e) { fail(e); q(sh, '#kOk').disabled = false; });
@@ -1199,7 +1374,7 @@
     var t = d.totale || {}, pr = d.prenotazioni, ap = d.ancora_aperti || {};
     html += '<section class="sp-hero"><div class="sp-hero-t"><small>' + esc(giornoLungo(d.giorno)) + '</small><h2 class="fd">' + eur(t.incasso || 0) + '</h2><p>' + (t.coperti || 0) + ' coperti · ' + (t.tavoli || 0) + ' tavoli chiusi' + (t.minuti_medi ? ' · ' + t.minuti_medi + ' minuti a tavolo' : '') + (t.tra_uscite ? ' · una uscita ogni ' + t.tra_uscite + '′' : '') + '</p></div>' +
       '<div class="sp-kpi"><div><b>' + (t.medio_coperto != null ? eur(t.medio_coperto) : '—') + '</b><span>a coperto</span></div><div><b>' + (t.medio_tavolo != null ? eur(t.medio_tavolo) : '—') + '</b><span>a tavolo</span></div><div><b>' + (pr ? pr.no_show : '—') + '</b><span>no show</span></div></div></section>';
-    if (+t.mance || +t.sconti) html += '<div class="sp-facts">' + (+t.mance ? '<span>' + IC.euro + '<b>' + eur(t.mance) + '</b> di mance</span>' : '') + (+t.sconti ? '<span><b>' + eur(t.sconti) + '</b> di sconti</span>' : '') + '</div>';
+    if (+t.mance || +t.sconti || +t.offerti || +t.coperto) html += '<div class="sp-facts">' + (+t.mance ? '<span>' + IC.euro + '<b>' + eur(t.mance) + '</b> di mance</span>' : '') + (+t.sconti ? '<span><b>' + eur(t.sconti) + '</b> di sconti</span>' : '') + (+t.offerti ? '<span><b>' + eur(t.offerti) + '</b> offerti (' + t.offerti_n + ')</span>' : '') + (+t.coperto ? '<span><b>' + eur(t.coperto) + '</b> di coperto</span>' : '') + '</div>';
     html += recapBox(d);
     if (ap.tavoli) html += '<div class="notice">' + ap.tavoli + (ap.tavoli === 1 ? ' tavolo ancora aperto' : ' tavoli ancora aperti') + ' (' + ap.coperti + ' coperti): entrano nel conto quando li chiudi.</div>';
     if ((d.servizi || []).length) html += '<div class="sp-facts">' + d.servizi.map(function (x) { return '<span><b>' + (x.servizio === 'pranzo' ? 'Pranzo' : 'Cena') + '</b> ' + eur(x.incasso) + ' · ' + x.coperti + ' coperti</span>'; }).join('') + '</div>';
@@ -1230,6 +1405,8 @@
     var x = 'CHIUSURA · ' + (d.locale || S.kname) + ' · ' + giornoLungo(d.giorno) + '\n' + 'Incasso ' + eur(t.incasso) + ' · ' + (t.coperti || 0) + ' coperti · ' + (t.tavoli || 0) + ' tavoli' + (t.medio_coperto != null ? ' · ' + eur(t.medio_coperto) + ' a coperto' : '') + '\n';
     if (d.recap && d.recap.cassa && d.recap.cassa.incasso != null) x += 'Dal foglio di recap: ' + eur(d.recap.cassa.incasso) + (d.recap.cassa.coperti != null ? ', ' + d.recap.cassa.coperti + ' coperti' : '') + (d.recap.cassa.pos != null ? ' · POS ' + eur(d.recap.cassa.pos) : '') + (d.recap.cassa.contanti != null ? ' · contanti ' + eur(d.recap.cassa.contanti) : '') + '\n';
     if (+t.mance) x += 'Mance ' + eur(t.mance) + (+t.sconti ? ' · sconti ' + eur(t.sconti) : '') + '\n';
+    if (+t.offerti) x += 'Offerti ' + eur(t.offerti) + ' (' + t.offerti_n + ')\n';
+    if (+t.coperto) x += 'Coperto ' + eur(t.coperto) + '\n';
     if (t.tra_uscite) x += 'Ritmo: una uscita ogni ' + t.tra_uscite + ' minuti\n';
     (d.servizi || []).forEach(function (s2) { x += (s2.servizio === 'pranzo' ? 'Pranzo' : 'Cena') + ': ' + eur(s2.incasso) + ', ' + s2.coperti + ' coperti\n'; });
     if (pr) x += 'Prenotazioni: ' + pr.arrivate + '/' + pr.totale + ' arrivate, ' + pr.walk_in + ' walk-in, ' + pr.no_show + ' no show\n';

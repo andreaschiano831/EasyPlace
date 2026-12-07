@@ -759,3 +759,43 @@ html[data-scuro] .sp-dots i{background:rgba(255,255,255,.18)}html[data-scuro] .s
 .ba-rdx{flex-basis:100%;font-size:.8rem;color:var(--ink2)}.ba-rdx small{color:var(--caramel-ink)}
 .ba-drm .ba-cs,.ba-drn select{width:auto;flex:none;height:40px}
 html[data-tema=notte] .os-cn{color:#0E1118}
+
+/* ── Servizio v3: coperto, omaggi, pezzi contati, ospite al tavolo, tutto insieme, diario ── */
+.sp-copb{all:unset;box-sizing:border-box;cursor:pointer}
+.sp-facts>.sp-copb{color:var(--ink2)}
+.sp-lib{color:var(--ink2)}
+.sp-cf{position:absolute;top:-1cqw;left:-1cqw;min-width:15px;min-height:15px;width:3cqw;height:3cqw;border-radius:50%;display:grid;place-items:center;background:var(--s-prenotato,var(--oro));color:#fff;font-size:clamp(8px,1.5cqw,11px);box-shadow:0 0 0 2px var(--card)}
+.sp-osp{display:grid;gap:3px;padding:10px 13px;margin-bottom:10px;border-radius:14px;background:rgba(var(--m-pren-rgb),.08);border:1px solid rgba(var(--m-pren-rgb),.22);font-size:.86rem;color:var(--ink)}
+.sp-osp small{display:block;color:var(--ink2);font-size:.8rem;line-height:1.35}
+.sp-osp small b{color:var(--ink);font-weight:600;margin-right:4px}
+.sp-osp .bad{color:var(--rasp);font-weight:600}
+.sp-vip{display:inline-block;padding:1px 7px;border-radius:6px;background:var(--oro);color:var(--on-mod,#fff);font-size:.72rem;letter-spacing:.06em}
+.sp-om{color:var(--oro)!important;font-weight:600}
+.sp-p s{color:var(--smoke);font-weight:400}
+.sp-omb{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 12px;margin:6px 0 4px;border-radius:12px;background:rgba(var(--oro-rgb,167,129,46),.1);font-size:.88rem}
+.sp-rip{margin-left:auto;margin-right:6px}
+.sp-rim{font-weight:700;color:var(--ink2)}.sp-rim.poco{color:var(--rasp)}
+.sp-perc{margin:8px 0 12px;border:1px solid var(--hair2,var(--rim));border-radius:14px;padding:10px 12px;background:var(--card)}
+.sp-perc summary{cursor:pointer;font-weight:600;font-size:.9rem}
+.sp-perc textarea{width:100%;margin-top:8px}
+.sp-all{margin:4px 0 12px;padding:0;overflow:hidden}
+.sp-all summary{cursor:pointer;display:flex;align-items:baseline;gap:10px;padding:12px 14px;list-style:none}
+.sp-all summary::-webkit-details-marker{display:none}
+.sp-all summary::after{content:'▾';margin-left:auto;color:var(--smoke);transition:transform .2s}
+.sp-all[open] summary::after{transform:rotate(180deg)}
+.sp-all summary b{font:600 1rem var(--serif)}
+.sp-all summary small{color:var(--ink2);font-size:.8rem}
+.sp-allr{display:flex;align-items:baseline;gap:10px;padding:9px 14px;border-top:1px solid var(--hair,var(--rim));font-size:.9rem}
+.sp-allr .sp-n{flex:1;min-width:0}
+.sp-allr .sp-n small{display:block;color:var(--smoke);font-size:.74rem}
+.sp-allr em{font-style:normal;font-size:.74rem;font-weight:700;padding:2px 7px;border-radius:99px;white-space:nowrap}
+.sp-allr em.m{background:rgba(var(--s-marcia-rgb,193,120,40),.14);color:var(--s-marcia)}
+.sp-allr em.a{background:rgba(var(--tint-rgb),.07);color:var(--ink2)}
+.sp-diario{list-style:none;margin:6px 0 0;padding:0 0 0 14px;border-left:2px solid var(--hair2,var(--rim))}
+.sp-diario li{position:relative;display:flex;gap:10px;align-items:baseline;padding:7px 0;font-size:.9rem}
+.sp-diario li::before{content:'';position:absolute;left:-20px;top:13px;width:10px;height:10px;border-radius:50%;background:var(--card);border:2px solid var(--smoke)}
+.sp-diario li.m::before{border-color:var(--s-marcia)}.sp-diario li.s::before{border-color:var(--ok)}.sp-diario li.c::before{border-color:var(--s-conto,var(--oro))}
+.sp-diario b{font-feature-settings:"tnum" 1;min-width:42px}
+.sp-diario span{flex:1}
+.sp-diario small{color:var(--smoke);font-size:.76rem;font-feature-settings:"tnum" 1}
+.toast button+button{margin-left:-4px}

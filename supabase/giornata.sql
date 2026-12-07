@@ -64,6 +64,11 @@ begin
   -- mance e sconti (dalla v2 del Servizio) e il ritmo medio tra le uscite
   tot := tot || (select jsonb_build_object('mance', coalesce(sum(s.mancia), 0), 'sconti', coalesce(sum(s.sconto), 0))
                    from public.sv_sedute s join public._sala_sedute(p_owner, p_giorno) x on x.id = s.id)
+             -- v3 del Servizio: offerti (omaggi con il loro valore) e coperto incassato
+             || (select jsonb_build_object('offerti', coalesce(sum(r.qta * coalesce(r.prezzo, 0)) filter (where r.omaggio is not null), 0),
+                                           'offerti_n', coalesce(sum(r.qta) filter (where r.omaggio is not null), 0),
+                                           'coperto', coalesce(sum(r.qta * coalesce(r.prezzo, 0)) filter (where c.coperto and r.omaggio is null), 0))
+                   from public.sv_righe r join public._sala_sedute(p_owner, p_giorno) x on x.id = r.seduta_id left join public.sv_carta c on c.id = r.carta_id)
              || jsonb_build_object('tra_uscite', (
                   with u as (select r.seduta_id, r.portata, min(r.marcia_il) m from public.sv_righe r join public._sala_sedute(p_owner, p_giorno) x on x.id = r.seduta_id
                               where r.portata > 0 and r.marcia_il is not null group by 1, 2),
@@ -73,8 +78,9 @@ begin
     select jsonb_build_object('servizio', servizio, 'tavoli', count(*), 'coperti', sum(coperti), 'incasso', sum(totale)) x from public._sala_sedute(p_owner, p_giorno) group by servizio) q;
   -- venduto: piatti, bevande e vini dei tavoli chiusi
   select coalesce(jsonb_agg(x order by (x->>'qta')::int desc, x->>'nome'), '[]'::jsonb) into ven from (
-    select jsonb_build_object('nome', r.nome, 'categoria', coalesce(c.categoria, 'Fuori carta'), 'portata', min(r.portata), 'qta', sum(r.qta), 'importo', sum(r.qta * coalesce(r.prezzo, 0))) x
+    select jsonb_build_object('nome', r.nome, 'categoria', coalesce(c.categoria, 'Fuori carta'), 'portata', min(r.portata), 'qta', sum(r.qta), 'importo', coalesce(sum(r.qta * coalesce(r.prezzo, 0)) filter (where r.omaggio is null), 0), 'offerti', coalesce(sum(r.qta) filter (where r.omaggio is not null), 0)) x
       from public.sv_righe r join public._sala_sedute(p_owner, p_giorno) s on s.id = r.seduta_id left join public.sv_carta c on c.id = r.carta_id
+     where not coalesce(c.coperto, false)
      group by r.nome, coalesce(c.categoria, 'Fuori carta')) q;
   -- vini (se c'è la Cantina): bottiglie e calici venduti dalle comande
   select exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'sv_carta' and column_name = 'vino_id') into has_vini;
@@ -172,7 +178,7 @@ returns jsonb language sql stable security invoker set search_path = public as $
   with g as (select public.sala_oggi() d, case when extract(hour from now() at time zone 'Europe/Rome') between 5 and 15 then 'pranzo' else 'cena' end serv),
   pr as (select p.*, (select num from public.sv_tavoli t where t.id = p.tavolo_id) tavolo_num, (select o.visite from public.pr_ospiti o where o.id = p.ospite_id) visite, (select o.preferenze from public.pr_ospiti o where o.id = p.ospite_id) preferenze
            from public.pr_prenotazioni p, g where p.owner_id = p_owner and p.giorno = g.d),
-  se as (select s.*, (select coalesce(sum(r.qta * coalesce(r.prezzo, 0)), 0) from public.sv_righe r where r.seduta_id = s.id) aperto from public.sv_sedute s where s.owner_id = p_owner and s.stato <> 'chiuso')
+  se as (select s.*, (select coalesce(sum(r.qta * coalesce(r.prezzo, 0)) filter (where r.omaggio is null), 0) from public.sv_righe r where r.seduta_id = s.id) aperto from public.sv_sedute s where s.owner_id = p_owner and s.stato <> 'chiuso')
   select jsonb_build_object(
     'giorno', (select d from g), 'servizio', (select serv from g),
     'prenotazioni', jsonb_build_object(
@@ -206,6 +212,6 @@ $$;
 revoke all on function public.sala_cruscotto(uuid) from public;
 grant execute on function public.sala_cruscotto(uuid) to authenticated;
 
-insert into public.sala_schema(file, versione) values ('giornata', 3) on conflict (file) do update set versione = excluded.versione, at = now();
+insert into public.sala_schema(file, versione) values ('giornata', 4) on conflict (file) do update set versione = excluded.versione, at = now();
 notify pgrst, 'reload schema';
 -- ═══ Fine: se vedi questa riga hai copiato tutto ═══

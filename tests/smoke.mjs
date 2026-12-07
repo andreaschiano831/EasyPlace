@@ -166,6 +166,76 @@ await step('Servizio v2: prossima mossa, posti, note veloci, abbinamenti, ticket
   await ctx.close(); ok('Prossima mossa, ritmo e pallini; comanda per posto con nota veloce, ×coperti e vino abbinato; ticket; tavoli uniti e piatti spostati; conto con sconto, alla romana e mancia');
 });
 
+await step('Servizio v3: coperto, pezzi contati, percorso, ripeti il giro, annulla, omaggio, tutto insieme, diario, si libera, ospite', async () => {
+  const { pg, errs, ctx } = await page('/servizio/#carta', { seed: 1 });
+  await pg.click('#cAdd'); await pg.waitForTimeout(300);
+  await pg.fill('#kN', 'Coperto'); await pg.fill('#kC', 'Coperto'); await pg.fill('#kP', '3'); await pg.check('#kCp');
+  await pg.click('#kOk'); await pg.waitForTimeout(500);
+  if (!/coperto, entra da solo/.test(await pg.textContent('#main'))) throw new Error('coperto in carta');
+  await pg.click('.sp-ci2:has-text("Delizia al limone")'); await pg.waitForTimeout(300);
+  await pg.fill('#kR', '2'); await pg.click('#kOk'); await pg.waitForTimeout(500);
+  if (!/ne restano 2/.test(await pg.textContent('#main'))) throw new Error('pezzi contati in carta');
+  await pg.click('#cAdd'); await pg.waitForTimeout(300);
+  await pg.fill('#kN', 'Degustazione Costiera'); await pg.fill('#kC', 'Degustazione'); await pg.fill('#kP', '140');
+  await pg.click('.sp-perc summary'); await pg.fill('#kPc', 'Benvenuto dello chef\nCrudo di gamberi\nLinguine\nPescato\nDolce');
+  await pg.click('#kOk'); await pg.waitForTimeout(500);
+  if (!/percorso di 5 portate/.test(await pg.textContent('#main'))) throw new Error('percorso in carta');
+  await pg.goto('http://app.test/servizio/'); await pg.waitForTimeout(1000);
+  await pg.click('.sp-t:has-text("D2")'); await pg.waitForTimeout(400);
+  await pg.click('#oOk'); await pg.waitForTimeout(600);
+  const pl = await pg.textContent('#pL');
+  if (/Coperto/.test(pl)) throw new Error('il coperto non si sceglie dalla carta');
+  if (!/ne restano 2/.test(pl)) throw new Error('pezzi contati nella comanda');
+  for (let i = 0; i < 3; i++) await pg.click('.sp-it:has-text("Delizia al limone")');
+  if (!/Comanda 2/.test(await pg.textContent('#bSend'))) throw new Error('si ordina oltre i pezzi rimasti');
+  await pg.click('.sp-it:has-text("Degustazione Costiera")'); await pg.click('.sp-it:has-text("Acqua minerale")');
+  await pg.click('#bSend'); await pg.waitForTimeout(800);
+  let sh = await pg.textContent('#sheet');
+  if (!/coperto € 6/.test(sh) || !/Benvenuto dello chef/.test(sh) || !/5ª uscita/.test(sh) || !/€ 178/.test(sh)) throw new Error('tavolo: ' + sh.slice(0, 400));
+  if (!/si libera verso le/.test(sh)) throw new Error('si libera');
+  await pg.click('#rip'); await pg.waitForTimeout(700);
+  if (await pg.locator('.sp-r:has-text("Acqua minerale")').count() !== 2) throw new Error('giro non ripetuto');
+  if (!/Di nuovo: 1× Acqua minerale/.test(await pg.textContent('#toast'))) throw new Error('toast del giro: ' + await pg.textContent('#toast'));
+  await pg.click('#toast [data-ta="0"]'); await pg.waitForTimeout(700);
+  if (await pg.locator('.sp-r:has-text("Acqua minerale")').count() !== 1) throw new Error('giro non annullato');
+  await pg.click('[data-mar="1"]'); await pg.waitForTimeout(600);
+  if (await pg.$('[data-mar="1"]')) throw new Error('1ª non in marcia');
+  await pg.click('#toast [data-ta="0"]'); await pg.waitForTimeout(700);
+  if (!(await pg.$('[data-mar="1"]'))) throw new Error('marcia non annullata');
+  await pg.click('.sp-r:has-text("Delizia al limone")'); await pg.waitForTimeout(300);
+  await pg.click('[data-om="Compleanno"]'); await pg.waitForTimeout(700);
+  sh = await pg.textContent('#sheet');
+  if (!/offerto · Compleanno/.test(sh) || !/€ 150/.test(sh)) throw new Error('omaggio: ' + sh.slice(0, 400));
+  await pg.click('#more'); await pg.waitForTimeout(300); await pg.click('#aDi'); await pg.waitForTimeout(300);
+  if (await pg.locator('.sp-diario li').count() < 3) throw new Error('diario: ' + await pg.textContent('#sheet'));
+  await shot(pg, '04b-diario');
+  // una prenotazione su D2 tra 45 minuti: il tavolo rischia di farla aspettare
+  if (new Date().getHours() < 23) {
+    await pg.evaluate(() => { const d = JSON.parse(sessionStorage.getItem('__mockdb')), t = d.sv_tavoli.find((x) => x.num === 'D2'), n = new Date(Date.now() + 45 * 60000), z = (x) => String(x).padStart(2, '0');
+      d.pr_prenotazioni.push({ id: 'pz', owner_id: 'u1', giorno: n.getFullYear() + '-' + z(n.getMonth() + 1) + '-' + z(n.getDate()), ora: z(n.getHours()) + ':' + z(n.getMinutes()), coperti: 2, nome: 'Galli', tavolo_id: t.id, stato: 'confermata', tipo: 'standard', allergie: [] });
+      sessionStorage.setItem('__mockdb', JSON.stringify(d)); });
+    await pg.goto('http://app.test/servizio/'); await pg.waitForTimeout(1000);
+    if (!(await pg.$('.sp-t:has-text("D2") .sp-cf'))) throw new Error('mappa: manca l’avviso sulla prenotazione dopo');
+    await pg.click('.sp-t:has-text("D2")'); await pg.waitForTimeout(400);
+    if (!/Prenotato alle .* per Galli/.test(await pg.textContent('#sheet'))) throw new Error('avviso nel foglio del tavolo');
+    await pg.click('#sheet .sh-x, #sheet [data-close]').catch(() => pg.keyboard.press('Escape')); await pg.waitForTimeout(300);
+  }
+  await pg.goto('http://app.test/servizio/#comande'); await pg.waitForTimeout(1000);
+  await pg.click('#spAll summary'); await pg.waitForTimeout(200);
+  const all = await pg.textContent('#spAll');
+  if (!/Tutto insieme/.test(all) || !/Linguine alle vongole/.test(all) || !/in marcia/.test(all)) throw new Error('tutto insieme: ' + all.slice(0, 300));
+  await shot(pg, '05b-tutto', true);
+  // l'ospite al tavolo: Laura Conti arriva al D4
+  await pg.goto('http://app.test/servizio/'); await pg.waitForTimeout(1000);
+  await pg.click('.sp-t:has-text("D4")'); await pg.waitForTimeout(400); await pg.click('#arr'); await pg.waitForTimeout(800);
+  await pg.click('#sheet .sh-x, #sheet [data-close]').catch(() => pg.keyboard.press('Escape')); await pg.waitForTimeout(300);
+  await pg.click('.sp-t:has-text("D4")'); await pg.waitForTimeout(900);
+  const os = await pg.textContent('#sheet');
+  if (!/VIP/.test(os) || !/13ª visita/.test(os) || !/Ama i bianchi campani/.test(os)) throw new Error('ospite al tavolo: ' + os.slice(0, 400));
+  if (errs.length) throw new Error(errs[0]);
+  await ctx.close(); ok('Coperto da solo, pezzi contati, percorso in uscite, ripeti e annulla, marcia annullata, omaggio fuori dal conto, diario, avviso prenotazione, tutto insieme, ospite al tavolo');
+});
+
 await step('Foglio di recap: foto, controllo, applica, annulla', async () => {
   const FIX = { recap: { cassa: { incasso: 1830, coperti: 41, pos: 1200, contanti: 630 }, venduto: [{ nome: 'Linguine alle vongole', qta: 12 }], vini: [{ nome: 'Falanghina', bottiglie: 2, calici: 3 }],
     no_show: ['Greco'], prenotazioni: [{ nome: 'Verdi', giorno: '', ora: '21:00', coperti: 4, telefono: '333 1234567' }], rotture: [{ nome: 'Calici acqua', qta: 2 }], esauriti: ['Delizia al limone'], note: ['Tavolo 4: complimenti per il pescato'] }, ocr: 'INCASSO 1.830 · COPERTI 41 · ...' };

@@ -569,7 +569,7 @@ begin
   select * into s from public.os_soggiorni where id = p_soggiorno and owner_id = se.owner_id;
   if s.id is null or s.stato <> 'arrivato' then raise exception 'Questa camera non risulta in casa'; end if;
   select num into cam from public.os_camere where id = s.camera_id;
-  dov := coalesce(se.totale, (select sum(qta * coalesce(prezzo, 0)) from public.sv_righe where seduta_id = se.id), 0);
+  dov := coalesce(se.totale, (select sum(qta * coalesce(prezzo, 0)) filter (where omaggio is null) from public.sv_righe where seduta_id = se.id), 0);
   if nullif(p_voce, '') is not null then
     select v into voce from jsonb_array_elements(public.os_voci(s.id)) v where v->>'k' = p_voce limit 1;
     if voce is null then raise exception 'Questo servizio non è nel soggiorno'; end if;

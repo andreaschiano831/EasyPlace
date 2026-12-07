@@ -397,6 +397,13 @@ alter table public.sv_righe  add column if not exists posto smallint check (post
 alter table public.sv_sedute add column if not exists sconto numeric(10,2) check (sconto is null or sconto >= 0);
 alter table public.sv_sedute add column if not exists mancia numeric(10,2) check (mancia is null or mancia >= 0);
 
+-- v3: coperto automatico, pezzi contati, percorsi (menu degustazione), omaggi con motivo
+alter table public.sv_carta add column if not exists coperto  boolean not null default false;
+alter table public.sv_carta add column if not exists rimasti  int check (rimasti is null or rimasti between 0 and 9999);
+alter table public.sv_carta add column if not exists percorso jsonb check (percorso is null or jsonb_typeof(percorso) = 'array');
+alter table public.sv_righe add column if not exists omaggio  text check (omaggio is null or length(omaggio) between 1 and 80);
+create unique index if not exists sv_carta_coperto on public.sv_carta(owner_id) where coperto;
+
 -- ─── SICUREZZA ─────────────────────────────────────────────────────
 alter table public.sv_zone   enable row level security;
 alter table public.sv_tavoli enable row level security;
@@ -464,6 +471,11 @@ returns jsonb language sql stable security invoker set search_path = public as $
                              where r.owner_id = p_owner and s.aperta_il >= now() - interval '14 hours' and r.portata > 0 and r.marcia_il is not null group by 1, 2),
                       d as (select extract(epoch from (m - lag(m) over (partition by seduta_id order by portata))) / 60 x from u)
                  select round(avg(x)) from d where x > 1 and x < 120))
+              || jsonb_build_object('durate', (
+                 select jsonb_object_agg(k, m) from (
+                   select case when coperti <= 2 then '2' when coperti <= 4 then '4' else '6' end k, round(avg(extract(epoch from (chiusa_il - aperta_il)) / 60)) m
+                     from public.sv_sedute where owner_id = p_owner and stato = 'chiuso' and chiusa_il > now() - interval '60 days'
+                      and chiusa_il - aperta_il between interval '20 minutes' and interval '5 hours' group by 1 having count(*) >= 3) q))
   );
 $$;
 revoke all on function public.sv_stato(uuid) from public;
@@ -521,7 +533,7 @@ begin
   select * into s from public.sv_sedute where id = p_seduta for update;
   if s.id is null or not public.wl_can_read(s.owner_id) then raise exception 'Tavolo non trovato'; end if;
   if s.stato = 'chiuso' then return s; end if;
-  select coalesce(sum(qta * coalesce(prezzo, 0)), 0) into tot from public.sv_righe where seduta_id = s.id;
+  select coalesce(sum(qta * coalesce(prezzo, 0)) filter (where omaggio is null), 0) into tot from public.sv_righe where seduta_id = s.id;
   if p_chiudi then
     update public.sv_sedute set stato = 'chiuso', chiusa_il = now(), conto_il = coalesce(conto_il, now()), totale = round(coalesce(p_totale, tot), 2) where id = s.id returning * into s;
     update public.sv_tavoli set da_riapparecchiare = true where id = s.tavolo_id;
@@ -591,6 +603,79 @@ grant execute on function public.sv_apri(uuid, int, text, text, text[]), public.
 
 -- ─── v2: UNIRE TAVOLI, SPOSTARE PIATTI, PAGARE CON SCONTO E MANCIA ──
 -- unisce il tavolo p_da nel tavolo p_a: comande, coperti, allergie e nomi passano su p_a; p_da si libera (da riapparecchiare)
+-- ─── v3: COPERTO, PEZZI CONTATI, OMAGGI ─────────────────────────────
+-- il coperto: la voce della carta segnata «coperto» entra da sola all'apertura (una riga, quanti i coperti, già servita)
+-- e segue i coperti se cambiano. Si può togliere a mano dal tavolo (bambini, ospiti della casa).
+create or replace function public.sv_coperto_sync(p_seduta uuid) returns void language plpgsql security definer set search_path = public as $$
+declare s public.sv_sedute; v_c uuid; v_first uuid;
+begin
+  select * into s from public.sv_sedute where id = p_seduta;
+  if s.id is null or s.stato = 'chiuso' then return; end if;
+  select id into v_c from public.sv_carta where owner_id = s.owner_id and coperto limit 1;
+  if v_c is null then return; end if;
+  select id into v_first from public.sv_righe where seduta_id = s.id and carta_id = v_c order by created_at, id limit 1;
+  if v_first is null then return; end if;
+  delete from public.sv_righe where seduta_id = s.id and carta_id = v_c and id <> v_first;
+  update public.sv_righe set qta = least(99, s.coperti) where id = v_first and qta <> least(99, s.coperti);
+end $$;
+create or replace function public.sv_coperto_trg() returns trigger language plpgsql security definer set search_path = public as $$
+declare c public.sv_carta;
+begin
+  if tg_op = 'INSERT' then
+    select * into c from public.sv_carta where owner_id = new.owner_id and coperto and attivo limit 1;
+    if c.id is not null and new.stato <> 'chiuso' then
+      insert into public.sv_righe(owner_id, seduta_id, carta_id, nome, qta, prezzo, portata, stato, marcia_il, servito_il, created_by, demo)
+      values (new.owner_id, new.id, c.id, c.nome, least(99, new.coperti), c.prezzo, 0, 'servito', now(), now(), new.aperta_da, new.demo);
+    end if;
+  elsif new.coperti is distinct from old.coperti then
+    perform public.sv_coperto_sync(new.id);
+  end if;
+  return null;
+end $$;
+drop trigger if exists sv_coperto on public.sv_sedute;
+create trigger sv_coperto after insert or update of coperti on public.sv_sedute for each row execute function public.sv_coperto_trg();
+
+-- pezzi contati: «ne restano 6». Ogni comanda li scala, a zero la voce non si ordina più; tolta la riga, il pezzo torna.
+create or replace function public.sv_rimasti_trg() returns trigger language plpgsql security definer set search_path = public as $$
+declare d int; v_c uuid;
+begin
+  if tg_op = 'INSERT' then
+    v_c := new.carta_id; d := new.qta;
+  elsif tg_op = 'DELETE' then
+    v_c := old.carta_id; d := -old.qta;
+  else
+    if new.carta_id is distinct from old.carta_id or new.qta = old.qta then return null; end if;
+    v_c := new.carta_id; d := new.qta - old.qta;
+  end if;
+  if v_c is null then return null; end if;
+  update public.sv_carta set rimasti = greatest(rimasti - d, 0),
+         attivo = case when rimasti - d <= 0 then false when rimasti = 0 and d < 0 then true else attivo end
+   where id = v_c and rimasti is not null;
+  return null;
+end $$;
+drop trigger if exists sv_rimasti on public.sv_righe;
+create trigger sv_rimasti after insert or delete or update of qta on public.sv_righe for each row execute function public.sv_rimasti_trg();
+
+-- omaggio: la riga resta in comanda (la cucina la fa) ma non va sul conto. Con il motivo; p_motivo null la rimette a pagamento.
+create or replace function public.sv_omaggio(p_riga uuid, p_motivo text)
+returns public.sv_righe language plpgsql security definer set search_path = public as $$
+declare r public.sv_righe; s public.sv_sedute;
+begin
+  select * into r from public.sv_righe where id = p_riga for update;
+  if r.id is null or not public.wl_can_read(r.owner_id) then raise exception 'Riga non trovata'; end if;
+  if not public.wl_can_lead(r.owner_id) then raise exception 'Offrire un piatto spetta a chef de rang, sommelier o maître'; end if;
+  select * into s from public.sv_sedute where id = r.seduta_id for update;
+  if s.stato = 'chiuso' then raise exception 'Il tavolo è già chiuso'; end if;
+  update public.sv_righe set omaggio = case when p_motivo is null then null else coalesce(nullif(left(trim(p_motivo), 80), ''), 'Offerto') end
+   where id = r.id returning * into r;
+  if s.stato = 'conto' then
+    update public.sv_sedute set totale = round((select coalesce(sum(qta * coalesce(prezzo, 0)) filter (where omaggio is null), 0) from public.sv_righe where seduta_id = s.id), 2) where id = s.id;
+  end if;
+  return r;
+end $$;
+revoke all on function public.sv_coperto_sync(uuid), public.sv_omaggio(uuid, text) from public;
+grant execute on function public.sv_omaggio(uuid, text) to authenticated;
+
 create or replace function public.sv_unisci(p_da uuid, p_a uuid)
 returns public.sv_sedute language plpgsql security definer set search_path = public as $$
 declare da public.sv_sedute; a public.sv_sedute;
@@ -613,6 +698,7 @@ begin
    where id = a.id returning * into a;
   delete from public.sv_sedute where id = da.id;
   update public.sv_tavoli set da_riapparecchiare = true where id = da.tavolo_id;
+  perform public.sv_coperto_sync(a.id);
   if to_regprocedure('public.sala_evento(uuid,text,text,text,text,text,text,uuid,jsonb)') is not null then
     perform public.sala_evento(a.owner_id, 'servizio', 'unito', 'info', 'Tavoli ' || coalesce(a.tavolo_num, '?') || ' e ' || coalesce(da.tavolo_num, '?') || ' uniti', a.coperti || ' coperti', a.tavolo_num, a.id, '{}'::jsonb);
   end if;
@@ -764,7 +850,7 @@ do $$ declare t text; begin
   end if;
 end $$;
 
-insert into public.sala_schema(file, versione) values ('servizio', 2) on conflict (file) do update set versione = excluded.versione, at = now();
+insert into public.sala_schema(file, versione) values ('servizio', 3) on conflict (file) do update set versione = excluded.versione, at = now();
 notify pgrst, 'reload schema';
 
 
@@ -2535,7 +2621,7 @@ begin
   select * into s from public.os_soggiorni where id = p_soggiorno and owner_id = se.owner_id;
   if s.id is null or s.stato <> 'arrivato' then raise exception 'Questa camera non risulta in casa'; end if;
   select num into cam from public.os_camere where id = s.camera_id;
-  dov := coalesce(se.totale, (select sum(qta * coalesce(prezzo, 0)) from public.sv_righe where seduta_id = se.id), 0);
+  dov := coalesce(se.totale, (select sum(qta * coalesce(prezzo, 0)) filter (where omaggio is null) from public.sv_righe where seduta_id = se.id), 0);
   if nullif(p_voce, '') is not null then
     select v into voce from jsonb_array_elements(public.os_voci(s.id)) v where v->>'k' = p_voce limit 1;
     if voce is null then raise exception 'Questo servizio non è nel soggiorno'; end if;
@@ -2876,6 +2962,11 @@ begin
   -- mance e sconti (dalla v2 del Servizio) e il ritmo medio tra le uscite
   tot := tot || (select jsonb_build_object('mance', coalesce(sum(s.mancia), 0), 'sconti', coalesce(sum(s.sconto), 0))
                    from public.sv_sedute s join public._sala_sedute(p_owner, p_giorno) x on x.id = s.id)
+             -- v3 del Servizio: offerti (omaggi con il loro valore) e coperto incassato
+             || (select jsonb_build_object('offerti', coalesce(sum(r.qta * coalesce(r.prezzo, 0)) filter (where r.omaggio is not null), 0),
+                                           'offerti_n', coalesce(sum(r.qta) filter (where r.omaggio is not null), 0),
+                                           'coperto', coalesce(sum(r.qta * coalesce(r.prezzo, 0)) filter (where c.coperto and r.omaggio is null), 0))
+                   from public.sv_righe r join public._sala_sedute(p_owner, p_giorno) x on x.id = r.seduta_id left join public.sv_carta c on c.id = r.carta_id)
              || jsonb_build_object('tra_uscite', (
                   with u as (select r.seduta_id, r.portata, min(r.marcia_il) m from public.sv_righe r join public._sala_sedute(p_owner, p_giorno) x on x.id = r.seduta_id
                               where r.portata > 0 and r.marcia_il is not null group by 1, 2),
@@ -2885,8 +2976,9 @@ begin
     select jsonb_build_object('servizio', servizio, 'tavoli', count(*), 'coperti', sum(coperti), 'incasso', sum(totale)) x from public._sala_sedute(p_owner, p_giorno) group by servizio) q;
   -- venduto: piatti, bevande e vini dei tavoli chiusi
   select coalesce(jsonb_agg(x order by (x->>'qta')::int desc, x->>'nome'), '[]'::jsonb) into ven from (
-    select jsonb_build_object('nome', r.nome, 'categoria', coalesce(c.categoria, 'Fuori carta'), 'portata', min(r.portata), 'qta', sum(r.qta), 'importo', sum(r.qta * coalesce(r.prezzo, 0))) x
+    select jsonb_build_object('nome', r.nome, 'categoria', coalesce(c.categoria, 'Fuori carta'), 'portata', min(r.portata), 'qta', sum(r.qta), 'importo', coalesce(sum(r.qta * coalesce(r.prezzo, 0)) filter (where r.omaggio is null), 0), 'offerti', coalesce(sum(r.qta) filter (where r.omaggio is not null), 0)) x
       from public.sv_righe r join public._sala_sedute(p_owner, p_giorno) s on s.id = r.seduta_id left join public.sv_carta c on c.id = r.carta_id
+     where not coalesce(c.coperto, false)
      group by r.nome, coalesce(c.categoria, 'Fuori carta')) q;
   -- vini (se c'è la Cantina): bottiglie e calici venduti dalle comande
   select exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'sv_carta' and column_name = 'vino_id') into has_vini;
@@ -2984,7 +3076,7 @@ returns jsonb language sql stable security invoker set search_path = public as $
   with g as (select public.sala_oggi() d, case when extract(hour from now() at time zone 'Europe/Rome') between 5 and 15 then 'pranzo' else 'cena' end serv),
   pr as (select p.*, (select num from public.sv_tavoli t where t.id = p.tavolo_id) tavolo_num, (select o.visite from public.pr_ospiti o where o.id = p.ospite_id) visite, (select o.preferenze from public.pr_ospiti o where o.id = p.ospite_id) preferenze
            from public.pr_prenotazioni p, g where p.owner_id = p_owner and p.giorno = g.d),
-  se as (select s.*, (select coalesce(sum(r.qta * coalesce(r.prezzo, 0)), 0) from public.sv_righe r where r.seduta_id = s.id) aperto from public.sv_sedute s where s.owner_id = p_owner and s.stato <> 'chiuso')
+  se as (select s.*, (select coalesce(sum(r.qta * coalesce(r.prezzo, 0)) filter (where r.omaggio is null), 0) from public.sv_righe r where r.seduta_id = s.id) aperto from public.sv_sedute s where s.owner_id = p_owner and s.stato <> 'chiuso')
   select jsonb_build_object(
     'giorno', (select d from g), 'servizio', (select serv from g),
     'prenotazioni', jsonb_build_object(
@@ -3018,7 +3110,7 @@ $$;
 revoke all on function public.sala_cruscotto(uuid) from public;
 grant execute on function public.sala_cruscotto(uuid) to authenticated;
 
-insert into public.sala_schema(file, versione) values ('giornata', 3) on conflict (file) do update set versione = excluded.versione, at = now();
+insert into public.sala_schema(file, versione) values ('giornata', 4) on conflict (file) do update set versione = excluded.versione, at = now();
 notify pgrst, 'reload schema';
 
 

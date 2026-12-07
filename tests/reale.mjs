@@ -266,6 +266,28 @@ await step('Servizio v2: comanda per posto, tavoli uniti, conto con sconto e man
   const c = (await db('select stato, totale, sconto, mancia from sv_sedute where id=$1', [sx.id]))[0];
   if (c.stato !== 'chiuso' || +c.mancia !== 5 || !(+c.sconto > 0) || Math.abs(+c.totale + +c.sconto - 50) > .01) throw new Error('pagato: ' + JSON.stringify(c));
 });
+await step('Servizio v3: coperto da solo, omaggio e marcia annullata sul database vero', async () => {
+  await db("insert into sv_carta(owner_id,nome,categoria,portata,prezzo,coperto) values ($1,'Coperto','Coperto',0,3,true)", [CAPO]);
+  const X = (await db("select t.id, t.posti from sv_tavoli t join sv_zone z on z.id=t.zona_id where z.ordine = (select min(ordine) from sv_zone where owner_id=t.owner_id) and not t.da_riapparecchiare and not exists (select 1 from sv_sedute s where s.tavolo_id=t.id and s.stato<>'chiuso') and not exists (select 1 from pr_prenotazioni p where p.tavolo_id=t.id and p.giorno=current_date and p.stato='confermata') order by t.num limit 1"))[0];
+  await A.pg.vai('/servizio/');
+  await A.pg.click('.sp-t[data-t="' + X.id + '"]'); await A.pg.waitForTimeout(500); await A.pg.click('#oOk'); await A.pg.waitForTimeout(1200);
+  const cp = await db("select r.qta, r.stato from sv_righe r join sv_sedute s on s.id=r.seduta_id where s.tavolo_id=$1 and s.stato<>'chiuso' and r.nome='Coperto'", [X.id]);
+  if (cp.length !== 1 || cp[0].stato !== 'servito' || !(cp[0].qta > 0)) throw new Error('coperto: ' + JSON.stringify(cp));
+  await A.pg.click('.sp-it:has-text("Risotto")'); await A.pg.click('#bSend'); await A.pg.waitForTimeout(1500);
+  await A.pg.click('[data-mar="2"]'); await A.pg.waitForTimeout(1200);
+  await A.pg.click('#toast [data-ta="0"]'); await A.pg.waitForTimeout(1500);
+  const st = await db("select r.stato from sv_righe r join sv_sedute s on s.id=r.seduta_id where s.tavolo_id=$1 and s.stato<>'chiuso' and r.nome like 'Risotto%'", [X.id]);
+  if (st[0].stato !== 'attesa') throw new Error('marcia non annullata: ' + st[0].stato);
+  await A.pg.click('.sp-r:has-text("Risotto")'); await A.pg.waitForTimeout(400); await A.pg.click('[data-om="Cliente abituale"]'); await A.pg.waitForTimeout(1500);
+  const om = await db("select r.omaggio from sv_righe r join sv_sedute s on s.id=r.seduta_id where s.tavolo_id=$1 and s.stato<>'chiuso' and r.nome like 'Risotto%'", [X.id]);
+  if (om[0].omaggio !== 'Cliente abituale') throw new Error('omaggio: ' + JSON.stringify(om));
+  await A.pg.click('#conto'); await A.pg.waitForTimeout(1500);
+  const tot = (await db("select totale, coperti from sv_sedute where tavolo_id=$1 and stato<>'chiuso'", [X.id]))[0];
+  if (+tot.totale !== 3 * tot.coperti) throw new Error('conto con omaggio: ' + JSON.stringify(tot));
+  await db("delete from sv_carta where owner_id=$1 and coperto", [CAPO]);
+  await A.pg.keyboard.press('Escape');
+});
+
 await step('Foglio di recap sul database vero: applicato e annullato', async () => {
   const pr = (await db("select id, nome from pr_prenotazioni where giorno=public.sala_oggi() and stato='confermata' and seduta_id is null order by ora limit 1"))[0];
   const dot = (await db('select id, nome, quantita from br_dotazione order by nome limit 1'))[0];

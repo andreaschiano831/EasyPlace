@@ -46,6 +46,29 @@ r=$(asx $COMMIS commis@x.it "update public.sv_carta set prezzo=1 where owner_id=
 as $CAPO capo@x.it "update public.brigata set role='maitre' where email='commis@x.it'" >/dev/null
 r=$(as $COMMIS commis@x.it "select public.sv_posiziona('$CAPO', jsonb_build_array(jsonb_build_object('id',(select id from public.sv_tavoli where num='D1' and owner_id='$CAPO'),'x',33,'y',44)))"); chk "maître: ridisegna la sala" "$r" "1"
 as $CAPO capo@x.it "update public.brigata set role='commis' where email='commis@x.it'" >/dev/null
+# ── servizio v3: coperto automatico, pezzi contati, omaggi ──
+as $CAPO capo@x.it "insert into public.sv_carta(owner_id,nome,categoria,portata,prezzo,coperto) values ('$CAPO','Coperto','Coperto',0,3,true)" >/dev/null
+r=$(asx $CAPO capo@x.it "insert into public.sv_carta(owner_id,nome,categoria,portata,prezzo,coperto) values ('$CAPO','Coperto 2','Coperto',0,3,true)" | grep -c "duplicate\|unique" || true); chk "un solo coperto per sala" "$r" "1"
+S3=$(as $COMMIS commis@x.it "select (public.sv_apri((select id from public.sv_tavoli where num='D7' and owner_id='$CAPO'), 4)).id")
+r=$(as $COMMIS commis@x.it "select qta||'/'||stato from public.sv_righe where seduta_id='$S3' and nome='Coperto'"); chk "coperto automatico: 4, già servito" "$r" "4/servito"
+as $COMMIS commis@x.it "update public.sv_sedute set coperti=5 where id='$S3'" >/dev/null
+r=$(as $COMMIS commis@x.it "select qta from public.sv_righe where seduta_id='$S3' and nome='Coperto'"); chk "coperto: segue i coperti (5)" "$r" "5"
+as $CAPO capo@x.it "update public.sv_carta set rimasti=2 where owner_id='$CAPO' and nome='Babà al rum'" >/dev/null
+as $COMMIS commis@x.it "insert into public.sv_righe(owner_id,seduta_id,carta_id,nome,qta,prezzo,portata) select '$CAPO','$S3',id,nome,2,prezzo,4 from public.sv_carta where owner_id='$CAPO' and nome='Babà al rum'" >/dev/null
+r=$(as $COMMIS commis@x.it "select rimasti||'/'||attivo from public.sv_carta where owner_id='$CAPO' and nome='Babà al rum'"); chk "pezzi contati: finiti, non si ordina più" "$r" "0/false"
+as $COMMIS commis@x.it "update public.sv_righe set qta=1 where seduta_id='$S3' and nome='Babà al rum'" >/dev/null
+r=$(as $COMMIS commis@x.it "select rimasti||'/'||attivo from public.sv_carta where owner_id='$CAPO' and nome='Babà al rum'"); chk "pezzi contati: uno tolto torna disponibile" "$r" "1/true"
+R3=$(as $COMMIS commis@x.it "select id from public.sv_righe where seduta_id='$S3' and nome='Babà al rum'")
+r=$(asx $COMMIS commis@x.it "select public.sv_omaggio('$R3','compleanno')" | grep -c "spetta" || true); chk "commis: non offre" "$r" "1"
+as $CAPO capo@x.it "update public.brigata set role='chef_de_rang' where email='commis@x.it'" >/dev/null
+r=$(as $COMMIS commis@x.it "select (public.sv_omaggio('$R3','  compleanno ')).omaggio"); chk "chef de rang: offre con il motivo" "$r" "compleanno"
+r=$(as $COMMIS commis@x.it "select (public.sv_conto('$S3')).totale"); chk "conto senza l'omaggio: 5 coperti × 3" "$r" "15.00"
+r=$(as $COMMIS commis@x.it "select (public.sv_omaggio('$R3', null)).omaggio is null"); chk "omaggio tolto" "$r" "t"
+r=$(as $COMMIS commis@x.it "select totale from public.sv_sedute where id='$S3'"); chk "il conto chiesto si aggiorna (15 + 12)" "$r" "27.00"
+as $COMMIS commis@x.it "select public.sv_omaggio('$R3','cliente abituale')" >/dev/null
+as $COMMIS commis@x.it "select public.sv_paga('$S3')" >/dev/null
+r=$(as $COMMIS commis@x.it "select (t->>'offerti')||'/'||(t->>'coperto') from (select public.sala_chiusura('$CAPO', public.sala_oggi())->'totale' t) x"); chk "chiusura: offerti e coperto" "$r" "12.00/15.00"
+as $CAPO capo@x.it "update public.brigata set role='commis' where email='commis@x.it'; delete from public.sv_sedute where id='$S3'; delete from public.sv_carta where owner_id='$CAPO' and coperto" >/dev/null
 # ── prenotazioni: l'arrivo apre il tavolo, la chiusura conta la visita ──
 r=$(as $CAPO capo@x.it "select count(*) from public.pr_prenotazioni where owner_id='$CAPO' and demo and soggiorno_id is null"); chk "prenotazioni demo" "$r" "7"
 P=$(as $CAPO capo@x.it "select id from public.pr_prenotazioni where nome='Laura Conti' and owner_id='$CAPO'")
@@ -99,7 +122,7 @@ r=$(as $COMMIS commis@x.it "select public.br_letto('$CAPO', current_date, 'cena'
 r=$(as $COMMIS commis@x.it "insert into public.br_check_fatti(owner_id,voce_id,giorno) select '$CAPO',id,current_date from public.br_check_voci where owner_id='$CAPO' limit 1 returning 1"); chk "il commis spunta la checklist" "$r" "INSERT 0 1"
 r=$(as $CAPO capo@x.it "select count(*) from public.br_dotazione where owner_id='$CAPO'"); chk "dotazione di base" "$r" "16"
 # ── back end: eventi, chiusura di giornata, chiavi, integrità ──
-r=$(as $CAPO capo@x.it "select count(*) from public.sala_eventi where owner_id='$CAPO' and tipo='conto'"); chk "evento «conto chiesto» scritto dal database" "$r" "1"
+r=$(as $CAPO capo@x.it "select count(*) from public.sala_eventi where owner_id='$CAPO' and tipo='conto'"); chk "evento «conto chiesto» scritto dal database" "$r" "2"
 r=$(as $CAPO capo@x.it "select count(*) from public.sala_eventi where owner_id='$CAPO' and tipo in ('aperto','chiuso','marcia','spostato')" ); chk "eventi del servizio (aperture, marce, chiusure, spostamenti)" "$([ "$r" -ge 6 ] && echo ok || echo $r)" "ok"
 r=$(as $CAPO capo@x.it "select count(*) from public.sala_eventi where owner_id='$CAPO' and tipo='briefing'"); chk "evento briefing (salvato quattro volte, il «letto» non conta)" "$r" "4"
 r=$(as $CAPO capo@x.it "select count(*) from public.sala_eventi where tipo='finito'"); chk "evento vino finito (Barolo)" "$r" "1"
