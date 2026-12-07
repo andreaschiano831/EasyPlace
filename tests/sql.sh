@@ -143,6 +143,16 @@ r=$(asx $COMMIS commis@x.it "select public.br_salva('$CAPO', current_date, 'cena
 r=$(as $COMMIS commis@x.it "select public.br_letto('$CAPO', current_date, 'cena')"); chk "il commis segna «letto»" "$r" "t"
 r=$(as $COMMIS commis@x.it "insert into public.br_check_fatti(owner_id,voce_id,giorno) select '$CAPO',id,current_date from public.br_check_voci where owner_id='$CAPO' limit 1 returning 1"); chk "il commis spunta la checklist" "$r" "INSERT 0 1"
 r=$(as $CAPO capo@x.it "select count(*) from public.br_dotazione where owner_id='$CAPO'"); chk "dotazione di base" "$r" "16"
+# ── briefing v3: diario, orari, venduti, voci per giorno ──
+r=$(as $COMMIS commis@x.it "with i as (insert into public.br_diario(owner_id,giorno,servizio,categoria,testo) values ('$CAPO',current_date,'cena','ospiti','Tavolo D2 contento del Taurasi') returning 1) select count(*) from i"); chk "commis: scrive nel diario" "$r" "1"
+r=$(asx $COMMIS commis@x.it "insert into public.br_diario(owner_id,giorno,servizio,testo,by_user) values ('$CAPO',current_date,'cena','a nome di altri','$CAPO') returning 1" | grep -c "row-level\|policy" || true); chk "commis: non scrive a nome di altri" "$r" "1"
+r=$(as $COMMIS commis@x.it "select jsonb_array_length((public.br_oggi('$CAPO', current_date, 'cena'))->'diario') >= 1"); chk "diario nel briefing" "$r" "t"
+r=$(asx $COMMIS commis@x.it "select public.br_orari('$CAPO', current_date, 'cena', '{}')" | grep -c "Gli orari" || true); chk "commis: non dà gli orari" "$r" "1"
+E0=$(as $CAPO capo@x.it "select count(*) from public.sala_eventi where owner_id='$CAPO' and tipo='briefing'")
+r=$(as $CAPO capo@x.it "select (public.br_orari('$CAPO', current_date + 6, 'cena', jsonb_build_object('$COMMIS', jsonb_build_object('in','18:30','chiude',true))))->'$COMMIS'->>'in'"); chk "orari della squadra" "$r" "18:30"
+r=$(as $CAPO capo@x.it "select count(*) from public.sala_eventi where owner_id='$CAPO' and tipo='briefing'"); chk "gli orari non sono un briefing pubblicato" "$r" "$E0"
+r=$(as $CAPO capo@x.it "update public.br_check_voci set giorni='{1,8}' where owner_id='$CAPO' returning 1" 2>&1 | grep -c "violates\|check" || true); chk "giorni della settimana validi" "$r" "1"
+r=$(as $CAPO capo@x.it "select jsonb_typeof((public.br_oggi('$CAPO', current_date, 'cena'))->'venduti')"); chk "venduti del servizio" "$r" "array"
 # ── back end: eventi, chiusura di giornata, chiavi, integrità ──
 r=$(as $CAPO capo@x.it "select count(*) from public.sala_eventi where owner_id='$CAPO' and tipo='conto'"); chk "evento «conto chiesto» scritto dal database" "$r" "2"
 r=$(as $CAPO capo@x.it "select count(*) from public.sala_eventi where owner_id='$CAPO' and tipo in ('aperto','chiuso','marcia','spostato')" ); chk "eventi del servizio (aperture, marce, chiusure, spostamenti)" "$([ "$r" -ge 6 ] && echo ok || echo $r)" "ok"

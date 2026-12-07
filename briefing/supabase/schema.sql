@@ -84,6 +84,30 @@ create table if not exists public.br_dot_mov (
 create index if not exists br_dot_mov_dot on public.br_dot_mov(dotazione_id, at desc);
 create index if not exists br_dot_mov_owner on public.br_dot_mov(owner_id, at desc);
 create index if not exists br_dot_mov_by on public.br_dot_mov(by_user);
+
+-- v3: voci della checklist solo in certi giorni (1 = lunedì … 7 = domenica), orari della squadra, diario del servizio
+alter table public.br_check_voci add column if not exists giorni smallint[] check (giorni is null or giorni <@ array[1,2,3,4,5,6,7]::smallint[]);
+alter table public.br_briefing add column if not exists orari jsonb not null default '{}'::jsonb;
+create table if not exists public.br_diario (
+  id         uuid primary key default gen_random_uuid(),
+  owner_id   uuid not null references auth.users(id) on delete cascade,
+  giorno     date not null,
+  servizio   text not null check (servizio in ('pranzo','cena')),
+  categoria  text not null default 'sala' check (categoria in ('ospiti','sala','cucina','attrezzatura','personale','altro')),
+  testo      text not null check (length(trim(testo)) between 1 and 500),
+  by_user    uuid default auth.uid(),
+  at         timestamptz not null default now(),
+  demo       boolean not null default false
+);
+create index if not exists br_diario_owner on public.br_diario(owner_id, giorno desc, at desc);
+create index if not exists br_diario_by on public.br_diario(by_user);
+alter table public.br_diario enable row level security;
+drop policy if exists bd_sel on public.br_diario; drop policy if exists bd_ins on public.br_diario; drop policy if exists bd_del on public.br_diario;
+create policy bd_sel on public.br_diario for select to authenticated using ((owner_id = any ((select public.wl_sale(1))::uuid[])));
+create policy bd_ins on public.br_diario for insert to authenticated with check ((owner_id = any ((select public.wl_sale(1))::uuid[])) and by_user = (select auth.uid()));
+create policy bd_del on public.br_diario for delete to authenticated using ((owner_id = any ((select public.wl_sale(2))::uuid[])) or by_user = (select auth.uid()));
+revoke all on public.br_diario from anon;
+grant select, insert, delete on public.br_diario to authenticated;
 alter table public.br_dot_mov enable row level security;
 drop policy if exists dm_sel on public.br_dot_mov;
 create policy dm_sel on public.br_dot_mov for select to authenticated using ((owner_id = any ((select public.wl_sale(1))::uuid[])));
@@ -137,13 +161,19 @@ begin
     'briefing', (select to_jsonb(b) from public.br_briefing b where b.owner_id = p_owner and b.giorno = p_giorno and b.servizio = p_servizio),
     'ieri', (select to_jsonb(b) from public.br_briefing b where b.owner_id = p_owner and (b.giorno, b.servizio) < (p_giorno, p_servizio) order by b.giorno desc, b.servizio desc limit 1),
     'prenotazioni', pr,
-    'carta', coalesce((select jsonb_agg(jsonb_build_object('id', c.id, 'nome', c.nome, 'categoria', c.categoria, 'attivo', c.attivo, 'portata', c.portata) order by c.portata, c.categoria, c.nome) from public.sv_carta c where c.owner_id = p_owner and c.portata > 0), '[]'::jsonb),
+    'carta', coalesce((select jsonb_agg(jsonb_build_object('id', c.id, 'nome', c.nome, 'categoria', c.categoria, 'attivo', c.attivo, 'portata', c.portata, 'allergeni', c.allergeni, 'prezzo', c.prezzo) order by c.portata, c.categoria, c.nome) from public.sv_carta c where c.owner_id = p_owner and c.portata > 0), '[]'::jsonb),
     'voci', coalesce((select jsonb_agg(v order by v.momento, v.ordine, v.created_at) from public.br_check_voci v where v.owner_id = p_owner), '[]'::jsonb),
     'fatti', coalesce((select jsonb_agg(f) from public.br_check_fatti f where f.owner_id = p_owner and f.giorno = p_giorno), '[]'::jsonb),
     'dotazione', coalesce((select jsonb_agg(d order by d.categoria, d.nome) from public.br_dotazione d where d.owner_id = p_owner), '[]'::jsonb),
     'persone', coalesce((select jsonb_agg(x) from public.brigata_people(p_owner) x), '[]'::jsonb),
     'ranghi', coalesce((select jsonb_agg(jsonb_build_object('user_id', r.user_id, 'rango', r.rango)) from public.sala_ranghi r where r.owner_id = p_owner and r.rango is not null), '[]'::jsonb),
     'tavoli', coalesce((select jsonb_agg(jsonb_build_object('num', t.num, 'rango', t.rango, 'posti', t.posti)) from public.sv_tavoli t where t.owner_id = p_owner), '[]'::jsonb),
+    -- v3: il diario degli ultimi 7 giorni e quanto si è venduto in questo servizio (per «da proporre»)
+    'diario', coalesce((select jsonb_agg(x order by x.giorno desc, x.at desc) from (select * from public.br_diario where owner_id = p_owner and giorno between p_giorno - 7 and p_giorno order by giorno desc, at desc limit 80) x), '[]'::jsonb),
+    'venduti', coalesce((select jsonb_agg(jsonb_build_object('carta_id', r.carta_id, 'vino_id', (select to_jsonb(c)->>'vino_id' from public.sv_carta c where c.id = r.carta_id), 'qta', r.q)) from (select r.carta_id, sum(r.qta) q from public.sv_righe r join public.sv_sedute s on s.id = r.seduta_id
+        where r.owner_id = p_owner and r.carta_id is not null and r.omaggio is null and (s.aperta_il at time zone 'Europe/Rome')::date = p_giorno
+          and (case when p_servizio = 'pranzo' then extract(hour from s.aperta_il at time zone 'Europe/Rome') < 16 else extract(hour from s.aperta_il at time zone 'Europe/Rome') >= 16 end)
+        group by r.carta_id) r), '[]'::jsonb),
     -- la checklist degli ultimi 7 giorni: quante voci fatte su quante
     'storia', coalesce((select jsonb_agg(jsonb_build_object('giorno', g::date, 'momento', m.momento,
         'fatti', (select count(*) from public.br_check_fatti f join public.br_check_voci v on v.id = f.voce_id where f.owner_id = p_owner and f.giorno = g::date and v.momento = m.momento),
@@ -268,7 +298,11 @@ returns int language plpgsql security definer set search_path = public as $$
 begin
   if not public.wl_is_admin(p_owner) then raise exception 'Solo maître e admin'; end if;
   delete from public.br_briefing where owner_id = p_owner and demo;
+  delete from public.br_diario where owner_id = p_owner and demo;
   if p_togli then return 0; end if;
+  insert into public.br_diario(owner_id, giorno, servizio, categoria, testo, by_user, at, demo) values
+    (p_owner, current_date - 1, 'cena', 'ospiti', 'D5 Bianchi: il secondo è uscito dopo 28′, offerto il dessert. Da ricordare se tornano.', p_owner, now() - interval '20 hours', true),
+    (p_owner, current_date - 1, 'cena', 'attrezzatura', 'La lavabicchieri perde acqua: chiamato il tecnico, viene domani alle 15.', p_owner, now() - interval '19 hours', true);
   perform public.br_base(p_owner);
   insert into public.br_briefing(owner_id, giorno, servizio, fuori_carta, note_sala, note_cucina, obiettivo, esauriti, demo)
   values (p_owner, current_date, 'cena', 'Crudo di ricciola con agrumi della Costiera — 26 €', 'Tavolo Conti (VIP): calice di benvenuto. Taylor in luna di miele: due coppe di Franciacorta al dessert.', 'Romano 6 pax compleanno: torta loro, servire a 21:30 con candelina.', 'Proporre il Fiorduva in abbinamento al pescato', '{}', true)
@@ -287,6 +321,22 @@ do $$ declare t text; begin
     end loop;
   end if;
 end $$;
+
+-- v3: gli orari della squadra per il servizio ({user_id: {"in": "18:30", "chiude": true}}); non è una nuova pubblicazione
+create or replace function public.br_orari(p_owner uuid, p_giorno date, p_servizio text, p_orari jsonb)
+returns jsonb language plpgsql security definer set search_path = public as $$
+declare o jsonb;
+begin
+  if not public.wl_can_lead(p_owner) then raise exception 'Gli orari li danno chef de rang, sommelier, maître e admin'; end if;
+  if p_servizio not in ('pranzo','cena') or jsonb_typeof(coalesce(p_orari, '{}'::jsonb)) <> 'object' then raise exception 'Dati non validi'; end if;
+  perform set_config('br.zitto', '1', true);
+  insert into public.br_briefing(owner_id, giorno, servizio, orari, updated_by, updated_at) values (p_owner, p_giorno, p_servizio, coalesce(p_orari, '{}'::jsonb), auth.uid(), now())
+  on conflict (owner_id, giorno, servizio) do update set orari = coalesce(p_orari, '{}'::jsonb) returning orari into o;
+  perform set_config('br.zitto', '', true);
+  return o;
+end $$;
+revoke all on function public.br_orari(uuid, date, text, jsonb) from public;
+grant execute on function public.br_orari(uuid, date, text, jsonb) to authenticated;
 
 -- v3: un vino da proporre aggiunto al briefing del servizio (dalla Cantina: la bottiglia aperta da finire)
 create or replace function public.br_spingi(p_owner uuid, p_giorno date, p_servizio text, p_vino uuid)

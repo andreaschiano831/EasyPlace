@@ -27,6 +27,10 @@
   var I2 = function (d, w) { return '<svg viewBox="0 0 24 24" width="' + (w || 16) + '" height="' + (w || 16) + '" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + d + '</svg>'; };
   var IX = { team: I2('<circle cx="9" cy="8" r="3"/><path d="M3 20a6 6 0 0 1 12 0"/><circle cx="17" cy="9" r="2.5"/><path d="M16 14.5a5 5 0 0 1 5 5.5"/>'), dish: I2('<path d="M3 15h18M5 15a7 7 0 0 1 14 0M12 8V6M4 19h16"/>'), wine: I2('<path d="M8 3h8l-.6 5.2a3.4 3.4 0 0 1-6.8 0z"/><path d="M12 11.6V19"/><path d="M8.5 21h7"/>'),
     copy: I2('<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/>'), clock: I2('<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>'), crack: I2('<path d="M6 3h12l-2 18H8z"/><path d="M11 3l2 5-3 3 3 4"/>'), note: I2('<path d="M5 4h14v16H5z"/><path d="M9 9h6M9 13h6"/>') };
+  IX.screen = I2('<rect x="3" y="4" width="18" height="12" rx="1.5"/><path d="M8 20h8M12 16v4"/>');
+  var GG = ['Lun', 'Mar', 'Mer', 'Gio', 'Ven', 'Sab', 'Dom'];
+  var CAT_D = [['ospiti', 'Ospiti'], ['sala', 'Sala'], ['cucina', 'Cucina'], ['attrezzatura', 'Attrezzatura'], ['personale', 'Personale'], ['altro', 'Altro']];
+  var AB = { glutine: 'Glu', crostacei: 'Cro', uova: 'Uov', pesce: 'Pes', arachidi: 'Ara', soia: 'Soi', latte: 'Lat', 'frutta a guscio': 'F.g', sedano: 'Sed', senape: 'Sen', sesamo: 'Ses', solfiti: 'Sol', lupini: 'Lup', molluschi: 'Mol' };
   function rangoCol(r) { var x = RANGHI.filter(function (p) { return p[0] === r; })[0]; return x ? x[1] : '#777'; }
   function rangoDi(uid) { var r = (S.d.ranghi || []).filter(function (x) { return x.user_id === uid; })[0]; return r ? r.rango : ''; }
   function tavRango(num) { var t = (S.d.tavoli || []).filter(function (x) { return x.num === num; })[0]; return t ? t.rango : ''; }
@@ -34,7 +38,9 @@
   function viewBriefing(el) {
     var b = S.d.briefing, pr = S.d.prenotazioni, carta = S.d.carta || [], lead = K.can('lead');
     var es = b ? b.esauriti || [] : [];
-    var html = '<div class="br-top"><div class="chips">' + [[K.day(), 'Oggi'], [K.addDays(K.day(), 1), 'Domani']].map(function (g) { return '<button type="button" class="chip' + (S.giorno === g[0] ? ' on' : '') + '" data-g="' + g[0] + '">' + g[1] + '</button>'; }).join('') + '</div>' + K.seg('bS', S.serv, [['pranzo', 'Pranzo'], ['cena', 'Cena']]) + '</div>';
+    var html = '<div class="br-top"><div class="chips">' + [[K.day(), 'Oggi'], [K.addDays(K.day(), 1), 'Domani']].map(function (g) { return '<button type="button" class="chip' + (S.giorno === g[0] ? ' on' : '') + '" data-g="' + g[0] + '">' + g[1] + '</button>'; }).join('') + '</div>' + K.seg('bS', S.serv, [['pranzo', 'Pranzo'], ['cena', 'Cena']]) + '</div>' +
+      '<div class="br-tools"><button type="button" class="btn sm" id="tRiu">' + IX.screen + 'Riunione</button><button type="button" class="btn sm" id="tAll">' + IC.warn + 'Allergeni della carta</button><button type="button" class="btn sm" id="tSt">' + IC.print + 'Stampa</button></div>';
+    html += ieriHTML();
     // dalle prenotazioni
     if (pr) {
       var cop = pr.reduce(function (a, p) { return a + p.coperti; }, 0), vip = pr.filter(function (p) { return p.tipo === 'vip'; }), al = pr.filter(function (p) { return (p.allergie || []).length; }), occ = pr.filter(function (p) { return p.occasione; });
@@ -52,8 +58,10 @@
           (p.tipo === 'vip' ? '<i class="vip">VIP</i>' : '') + ((p.allergie || []).length ? '<i class="al" title="' + esc(p.allergie.join(', ')) + '">' + IC.warn + '</i>' : '') + (rg ? '<em style="--rc:' + rangoCol(rg) + '">' + esc(rg) + '</em>' : '') + '</div>';
       }).join('') + '</div>';
     }
+    html += spingiHTML(b);
     // 1) la squadra della serata: chi copre quale rango, e quanto lavoro ha ogni rango
     html += squadra(pr || []);
+    html += settimanaHTML();
     // il briefing scritto
     if (b || lead) {
       html += '<h3 class="h3">Dal maître' + (b ? '<small>' + esc(nome(b.updated_by)) + ' · ' + K.hhmm(b.updated_at) + '</small>' : '') + '</h3>';
@@ -77,11 +85,13 @@
           (lett.indexOf(S.uid) < 0 ? '<button class="btn pri wide" id="bRead">' + IC.check + 'Ho letto</button>' : '');
       }
     } else html += K.empty(IC.list, 'Briefing non ancora scritto', 'Il maître lo pubblica prima del servizio: lo trovi qui.');
+    html += diarioHTML();
     if (!pr && K.modOn('prenotazioni')) html += '<p class="hint">Con il modulo Prenotazioni qui compaiono coperti, VIP e allergie della serata.</p>';
     el.innerHTML = html;
     qa(el, '[data-g]').forEach(function (x) { x.onclick = function () { S.giorno = x.dataset.g; load().then(K.view).catch(K.fail); }; });
     K.bindSeg(el, 'bS', function (v) { S.serv = v; load().then(K.view).catch(K.fail); });
     bindSquadra(el);
+    bindV3(el);
     var sel = es.slice();
     qa(el, '[data-es]').forEach(function (x) { x.onclick = function () { var i = sel.indexOf(x.dataset.es); if (i > -1) sel.splice(i, 1); else sel.push(x.dataset.es); x.classList.toggle('on', i < 0); x.classList.toggle('warn', i < 0); }; });
     if (q(el, '#fP')) { piattiEd(q(el, '#fP')); viniEd(q(el, '#fV')); }
@@ -112,8 +122,10 @@
       usati.map(function (r) {
         var x = per[r[0]] || { t: 0, c: 0, v: 0, a: 0 }, chi = pers.filter(function (p) { return rangoDi(p.user_id) === r[0]; });
         return '<div class="br-rg" style="--rc:' + r[1] + '"><div class="br-rh"><b>' + esc(r[0]) + '</b><small>' + (x.t ? x.t + (x.t === 1 ? ' tavolo' : ' tavoli') + ' · ' + x.c + ' coperti' + (x.v ? ' · ' + x.v + ' VIP' : '') + (x.a ? ' · ' + x.a + ' allergie' : '') : 'nessuna prenotazione') + '</small></div>' +
-          '<p>' + (chi.length ? chi.map(function (p) { return '<span>' + esc(String(p.name).split(' ')[0]) + '</span>'; }).join('') : '<span class="vuoto">scoperto</span>') + '</p></div>';
+          '<p>' + (chi.length ? chi.map(function (p) { var o = orario(p.user_id); return '<span>' + esc(String(p.name).split(' ')[0]) + (o && o.in ? ' <small>' + esc(o.in) + '</small>' : '') + (o && o.chiude ? ' <small class="ch">chiude</small>' : '') + '</span>'; }).join('') : '<span class="vuoto">scoperto</span>') + '</p></div>';
       }).join('') + '</div>' +
+      (Object.keys(orari()).length ? '<p class="br-orl">' + IX.clock + pers.filter(function (p) { return orario(p.user_id); }).sort(function (a, b) { return String(orario(a.user_id).in || '99').localeCompare(String(orario(b.user_id).in || '99')); }).map(function (p) { var o = orario(p.user_id); return '<span><b>' + esc(String(p.name).split(' ')[0]) + '</b> ' + esc(o.in || '') + (o.chiude ? ' <i>chiude</i>' : '') + '</span>'; }).join('') + '</p>' : '') +
+      (K.can('lead') ? '<button type="button" class="btn sm br-orb" id="orB">' + IX.clock + 'Orari della squadra' + (Object.keys(orari()).length ? ' · ' + Object.keys(orari()).length + ' dati' : '') + '</button>' : '') +
       (adm ? '<details class="br-asg"><summary>Assegna i ranghi</summary>' + pers.map(function (p) { return '<label class="br-pr"><span><b>' + esc(p.name) + '</b><small>' + esc(ROLI[p.role] || p.role || '') + '</small></span><select data-rg="' + p.user_id + '"><option value="">— libero —</option>' + RANGHI.map(function (r) { return '<option' + (rangoDi(p.user_id) === r[0] ? ' selected' : '') + '>' + r[0] + '</option>'; }).join('') + '</select></label>'; }).join('') + '</details>' : '');
   }
   function bindSquadra(el) {
@@ -180,10 +192,162 @@
     invia(t);
   }
 
+  /* ══════════════ v3 ══════════════ */
+  function dowDi(g) { var d = String(g).split('-'); return (new Date(+d[0], +d[1] - 1, +d[2]).getDay() + 6) % 7 + 1; }
+  function giorniTxt(l) { return l.slice().sort().map(function (x) { return GG[x - 1].toLowerCase(); }).join(', '); }
+  function orari() { return (S.d.briefing && S.d.briefing.orari) || {}; }
+  function orario(uid) { return orari()[uid] || null; }
+  // dal diario del servizio prima: quello che è successo e serve sapere
+  function ieriHTML() {
+    if (S.giorno !== K.day()) return '';
+    var l = (S.d.diario || []).filter(function (x) { return x.giorno < S.giorno; }); if (!l.length) return '';
+    var g = l[0].giorno, x = l.filter(function (y) { return y.giorno === g; });
+    return '<section class="br-ieri"><h4>' + IC.list + 'Dal diario di ' + (g === K.addDays(K.day(), -1) ? 'ieri' : esc(K.dayLong(g))) + '</h4>' + x.map(function (y) { return '<p><i class="dc-' + y.categoria + '">' + esc((CAT_D.filter(function (c) { return c[0] === y.categoria; })[0] || [0, ''])[1]) + '</i>' + esc(y.testo) + '</p>'; }).join('') + '</section>';
+  }
+  // 3) da spingere stasera: piatti del giorno e vini da proporre, con quanti ne sono già usciti
+  function venduti(id, vino) { return (S.d.venduti || []).reduce(function (a, x) { return a + ((vino ? x.vino_id === id : x.carta_id === id) ? +x.qta : 0); }, 0); }
+  function spingiHTML(b) {
+    if (!b) return '';
+    var pi = (b.piatti || []).filter(function (x) { return x.carta_id; }), vv = (S.d.vini || []).filter(function (v) { return (b.vini || []).indexOf(v.id) > -1; });
+    if (!pi.length && !vv.length) return '';
+    var it = pi.map(function (x) { return { n: x.nome, k: venduti(x.carta_id), ic: IX.dish }; }).concat(vv.map(function (v) { return { n: v.nome + (v.annata ? ' ' + v.annata : ''), k: venduti(v.id, true), ic: IX.wine }; }));
+    return '<section class="br-sp"><h3 class="h3">Da spingere' + (S.giorno === K.day() ? ' adesso' : '') + '<small>' + it.reduce(function (a, x) { return a + x.k; }, 0) + ' usciti</small></h3><div class="br-spl">' +
+      it.map(function (x) { return '<div class="br-spi' + (x.k ? ' on' : '') + '">' + x.ic + '<span>' + esc(x.n) + '</span><b>' + x.k + '</b></div>'; }).join('') + '</div></section>';
+  }
+  // 9) la settimana in vista: gruppi, eventi e VIP dei prossimi giorni, per organizzarsi prima
+  function settimanaHTML() {
+    if (S.giorno !== K.day() || !K.modOn('prenotazioni') || !K.can('lead')) return '';
+    if (!S.sett) { S.sett = 'load'; K.rpc('pr_stato', { p_owner: S.ws, p_dal: K.addDays(K.day(), 1), p_al: K.addDays(K.day(), 7) }).then(function (d) { S.sett = (d && d.prenotazioni) || []; K.soft(); }).catch(function () { S.sett = []; }); }
+    if (!Array.isArray(S.sett)) return '';
+    var gg = []; for (var i = 1; i <= 7; i++) gg.push(K.addDays(K.day(), i));
+    var righe = gg.map(function (g) {
+      var l = S.sett.filter(function (p) { return p.giorno === g && (p.stato === 'confermata' || p.stato === 'arrivata'); }); if (!l.length) return '';
+      var cP = l.filter(function (p) { return String(p.ora) < '16:00'; }).reduce(function (a, p) { return a + p.coperti; }, 0), cC = l.reduce(function (a, p) { return a + p.coperti; }, 0) - cP;
+      var big = l.filter(function (p) { return p.tipo === 'evento' || p.coperti >= 6; }), vip = l.filter(function (p) { return p.tipo === 'vip'; }), al = l.filter(function (p) { return (p.allergie || []).length; });
+      return '<div class="br-wk' + (big.length ? ' big' : '') + '"><b>' + esc(K.dayShort(g)) + '</b><span>' + (cP ? cP + ' a pranzo · ' : '') + cC + ' a cena' + (big.length ? '<small>' + big.map(function (p) { return esc(p.nome) + ' ' + p.coperti + (p.occasione ? ' (' + esc(p.occasione) + ')' : ''); }).join(' · ') + '</small>' : '') + '</span>' + (vip.length ? '<i class="vip">' + vip.length + ' VIP</i>' : '') + (al.length ? '<i class="al">' + IC.warn + al.length + '</i>' : '') + '</div>';
+    }).filter(Boolean);
+    return righe.length ? '<h3 class="h3">' + IC.cal + 'La settimana in vista<small>7 giorni</small></h3><div class="panel br-wkl">' + righe.join('') + '</div>' : '';
+  }
+  // 4) il diario del servizio: cosa è successo, per chi viene dopo
+  function diarioHTML() {
+    var l = (S.d.diario || []).filter(function (x) { return x.giorno === S.giorno && x.servizio === S.serv; });
+    return '<h3 class="h3">' + IC.list + 'Diario del servizio<small>' + l.length + '</small></h3><div class="panel br-dia">' +
+      l.map(function (x) { return '<div class="br-dr"><i class="dc-' + x.categoria + '">' + esc((CAT_D.filter(function (c) { return c[0] === x.categoria; })[0] || [0, ''])[1]) + '</i><p>' + esc(x.testo) + '<small>' + esc(nome(x.by_user)) + ' · ' + K.hhmm(x.at) + '</small></p>' + (x.by_user === S.uid || K.can('lead') ? '<button type="button" class="icb" data-ddel="' + x.id + '" aria-label="Togli">' + IC.trash + '</button>' : '') + '</div>'; }).join('') +
+      '<div class="br-dn"><div class="pills" id="dCat">' + CAT_D.map(function (c, i) { return '<button type="button" class="pill' + (i === 0 ? ' on' : '') + '" data-dc="' + c[0] + '">' + c[1] + '</button>'; }).join('') + '</div>' +
+      '<div class="row"><input id="dTx" maxlength="500" placeholder="Un tavolo scontento, un fornitore in ritardo, la lavastoviglie…"><button type="button" class="btn pri" id="dOk">Scrivi</button></div></div></div>';
+  }
+  function bindV3(el) {
+    if (q(el, '#tAll')) q(el, '#tAll').onclick = allergeniSheet;
+    if (q(el, '#tSt')) q(el, '#tSt').onclick = stampaBriefing;
+    if (q(el, '#tRiu')) q(el, '#tRiu').onclick = riunione;
+    if (q(el, '#orB')) q(el, '#orB').onclick = orariSheet;
+    var cat = 'ospiti';
+    qa(el, '[data-dc]').forEach(function (b) { b.onclick = function () { cat = b.dataset.dc; qa(el, '[data-dc]').forEach(function (y) { y.classList.toggle('on', y === b); }); }; });
+    if (q(el, '#dOk')) q(el, '#dOk').onclick = function () {
+      var t = q(el, '#dTx').value.trim(); if (!t) { q(el, '#dTx').focus(); return; }
+      var x = { id: K.uuid(), owner_id: S.ws, giorno: S.giorno, servizio: S.serv, categoria: cat, testo: t.slice(0, 500), by_user: S.uid, at: new Date().toISOString() };
+      S.d.diario = [x].concat(S.d.diario || []); K.view();
+      K.post('br_diario', x).then(function () { K.toast('Scritto nel diario'); }).catch(function (e) { K.fail(e); K.reload(); });
+    };
+    qa(el, '[data-ddel]').forEach(function (b) { b.onclick = function () { if (!confirm('Togliere questa nota dal diario?')) return; K.del('br_diario', b.dataset.ddel).then(function () { S.d.diario = (S.d.diario || []).filter(function (x) { return x.id !== b.dataset.ddel; }); K.view(); }).catch(K.fail); }; });
+  }
+  // 8) gli orari della squadra per questo servizio
+  function orariSheet() {
+    var pers = S.d.persone || [], o = JSON.parse(JSON.stringify(orari()));
+    K.sheet('<small class="sp-k">' + esc(K.dayLong(S.giorno)) + ' · ' + S.serv + '</small><h3 class="fd sp-h">Orari della squadra</h3><p class="hint">L’ora d’ingresso e chi chiude: compaiono nella squadra e nel briefing di tutti.</p>' +
+      pers.map(function (p) { var x = o[p.user_id] || {}; return '<div class="ca-or br-orr"><span><b>' + esc(p.name) + '</b><small>' + esc(ROLI[p.role] || p.role || '') + (rangoDi(p.user_id) ? ' · ' + esc(rangoDi(p.user_id)) : '') + '</small></span><input type="time" step="900" data-oi="' + p.user_id + '" value="' + esc(x.in || '') + '" aria-label="Ingresso"><label class="br-ch"><input type="checkbox" data-oc="' + p.user_id + '"' + (x.chiude ? ' checked' : '') + '> chiude</label></div>'; }).join('') +
+      '<button class="btn pri wide" id="oOk">Salva gli orari</button>', function (sh) {
+      q(sh, '#oOk').onclick = function () {
+        var n = {}; pers.forEach(function (p) { var i = q(sh, '[data-oi="' + p.user_id + '"]').value, c = q(sh, '[data-oc="' + p.user_id + '"]').checked; if (i || c) n[p.user_id] = { in: i || null, chiude: c }; });
+        K.rpc('br_orari', { p_owner: S.ws, p_giorno: S.giorno, p_servizio: S.serv, p_orari: n }).then(function () { K.closeSheet(); K.toast('Orari salvati'); return load().then(K.view); }).catch(K.fail);
+      };
+    }, { tall: pers.length > 5 });
+  }
+  // 1) gli allergeni di tutta la carta, piatto per piatto (quelli dei tavoli di stasera in evidenza)
+  function allergeniSheet() {
+    var c = (S.d.carta || []).filter(function (x) { return x.attivo !== false; }), st = {};
+    (S.d.prenotazioni || []).forEach(function (p) { (p.allergie || []).forEach(function (a) { st[a] = 1; }); });
+    var cols = AL.filter(function (a) { return c.some(function (x) { return (x.allergeni || []).indexOf(a) > -1; }) || st[a]; });
+    var tab = '<table class="br-mx"><thead><tr><th>Piatto</th>' + cols.map(function (a) { return '<th class="' + (st[a] ? 'st' : '') + '" title="' + esc(a) + '"><span>' + esc(a) + '</span></th>'; }).join('') + '</tr></thead><tbody>' +
+      c.map(function (x) { return '<tr><td>' + esc(x.nome) + '</td>' + cols.map(function (a) { var on = (x.allergeni || []).indexOf(a) > -1; return '<td class="' + (on ? 'on' : '') + (st[a] ? ' st' : '') + '">' + (on ? '●' : '') + '</td>'; }).join('') + '</tr>'; }).join('') + '</tbody></table>';
+    K.sheet('<small class="sp-k">Carta · ' + c.length + ' piatti</small><h3 class="fd sp-h">Allergeni della carta</h3><p class="hint">' + (Object.keys(st).length ? 'In evidenza gli allergeni dei tavoli di ' + (S.serv === 'pranzo' ? 'oggi a pranzo' : 'stasera') + ': ' + esc(Object.keys(st).join(', ')) + '. ' : '') + 'Vini e bevande contengono solfiti dove indicato in carta.</p><div class="br-mxw">' + tab + '</div><button class="btn wide" id="aSt">' + IC.print + 'Stampa la tabella</button>', function (sh) {
+      q(sh, '#aSt').onclick = function () { K.stampa('<div class="fg"><h1>' + esc(S.kname) + '</h1><h2>Allergeni della carta · ' + esc(K.dayLong(S.giorno)) + '</h2>' + tab + '<p style="font-size:8.5pt;margin-top:4mm">Regolamento UE 1169/2011. Per tracce e contaminazioni chiedere sempre alla cucina.</p></div>'); };
+    }, { tall: true });
+  }
+  // 2) il briefing su un foglio
+  function stampaBriefing() {
+    var b = S.d.briefing || {}, pr = S.d.prenotazioni || [], es = (S.d.carta || []).filter(function (c) { return (b.esauriti || []).indexOf(c.id) > -1; }), vv = (S.d.vini || []).filter(function (v) { return (b.vini || []).indexOf(v.id) > -1; });
+    var al = pr.filter(function (p) { return (p.allergie || []).length; }), sp = pr.filter(function (p) { return p.tipo === 'vip' || p.occasione; });
+    var h = '<div class="fg"><h1>Briefing · ' + esc(S.serv) + '</h1><h2>' + esc(S.kname) + ' · ' + esc(K.dayLong(S.giorno)) + (pr.length ? ' · ' + pr.reduce(function (a, p) { return a + p.coperti; }, 0) + ' coperti, ' + pr.length + ' tavoli' : '') + '</h2>' +
+      (b.obiettivo ? '<h3>Obiettivo</h3><p>' + esc(b.obiettivo) + '</p>' : '') +
+      (al.length ? '<h3>⚠ Allergie</h3><table>' + al.map(function (p) { return '<tr><td>' + esc(p.tavolo || String(p.ora).slice(0, 5)) + '</td><td><b>' + esc(p.nome) + '</b></td><td>' + esc(p.allergie.join(', ')) + '</td></tr>'; }).join('') + '</table>' : '') +
+      (sp.length ? '<h3>VIP e occasioni</h3><table>' + sp.map(function (p) { return '<tr><td>' + esc(p.tavolo || String(p.ora).slice(0, 5)) + '</td><td><b>' + esc(p.nome) + '</b></td><td>' + esc([p.tipo === 'vip' ? 'VIP' : '', p.occasione || '', p.preferenze || '', p.note || ''].filter(Boolean).join(' · ')) + '</td></tr>'; }).join('') + '</table>' : '') +
+      (pr.length ? '<h3>Arrivi</h3><table><tr><th>Ora</th><th>Tavolo</th><th>Nome</th><th>Pers.</th></tr>' + pr.map(function (p) { return '<tr><td>' + String(p.ora).slice(0, 5) + '</td><td>' + esc(p.tavolo || '—') + '</td><td>' + esc(p.nome) + '</td><td>' + p.coperti + '</td></tr>'; }).join('') + '</table>' : '') +
+      ((b.piatti || []).length ? '<h3>Piatti del giorno</h3><table>' + b.piatti.map(function (x) { return '<tr><td><b>' + esc(x.nome) + '</b>' + (x.descrizione ? '<br>' + esc(x.descrizione) : '') + '</td><td>' + esc((x.allergeni || []).join(', ')) + '</td><td>' + eur0(x.prezzo) + '</td></tr>'; }).join('') + '</table>' : '') +
+      (vv.length ? '<h3>Vini da proporre</h3><p>' + vv.map(function (v) { return esc(v.nome + (v.annata ? ' ' + v.annata : '')); }).join(' · ') + '</p>' : '') +
+      (es.length ? '<h3>Esauriti</h3><p>' + es.map(function (c) { return esc(c.nome); }).join(', ') + '</p>' : '') +
+      (b.fuori_carta ? '<h3>Fuori carta</h3><p>' + esc(b.fuori_carta) + '</p>' : '') + (b.note_sala ? '<h3>Sala</h3><p>' + esc(b.note_sala) + '</p>' : '') + (b.note_cucina ? '<h3>Cucina</h3><p>' + esc(b.note_cucina) + '</p>' : '') +
+      (Object.keys(orari()).length ? '<h3>Squadra</h3><p>' + (S.d.persone || []).filter(function (p) { return orario(p.user_id); }).map(function (p) { var o = orario(p.user_id); return esc(String(p.name).split(' ')[0]) + (o.in ? ' ' + esc(o.in) : '') + (o.chiude ? ' (chiude)' : ''); }).join(' · ') + '</p>' : '') + '</div>';
+    K.stampa(h);
+  }
+  // 10) la riunione prima del servizio: il briefing a schermo intero, una cosa alla volta
+  function riunione() {
+    var b = S.d.briefing || {}, pr = S.d.prenotazioni || [], cop = pr.reduce(function (a, p) { return a + p.coperti; }, 0), sl = [];
+    sl.push(['', '<small>' + esc(K.dayLong(S.giorno)) + ' · ' + esc(S.serv) + '</small><h1>' + (cop ? cop + ' coperti' : 'Servizio') + '</h1><p>' + (pr.length ? pr.length + ' tavoli · primo arrivo alle ' + String(pr[0].ora).slice(0, 5) : 'senza prenotazioni: walk-in') + '</p>' + (b.obiettivo ? '<p class="ob">' + esc(b.obiettivo) + '</p>' : '')]);
+    var al = pr.filter(function (p) { return (p.allergie || []).length; });
+    if (al.length) sl.push(['al', '<h2>⚠ Allergie</h2>' + al.map(function (p) { return '<p><b>' + esc(p.tavolo || String(p.ora).slice(0, 5)) + '</b> ' + esc(p.nome) + ' — ' + esc(p.allergie.join(', ')) + '</p>'; }).join('')]);
+    var sp = pr.filter(function (p) { return p.tipo === 'vip' || p.occasione; });
+    if (sp.length) sl.push(['', '<h2>Ospiti speciali</h2>' + sp.map(function (p) { return '<p><b>' + esc(p.tavolo || String(p.ora).slice(0, 5)) + '</b> ' + esc(p.nome) + (p.tipo === 'vip' ? ' · VIP' : '') + (p.occasione ? ' · ' + esc(p.occasione) : '') + (p.preferenze ? '<small>' + esc(p.preferenze) + '</small>' : '') + '</p>'; }).join('')]);
+    if ((b.piatti || []).length) sl.push(['', '<h2>Piatti del giorno</h2>' + b.piatti.map(function (x) { return '<p><b>' + esc(x.nome) + '</b>' + (x.prezzo != null ? ' · ' + eur0(x.prezzo) : '') + (x.descrizione ? '<small>' + esc(x.descrizione) + '</small>' : '') + ((x.allergeni || []).length ? '<small class="al">' + esc(x.allergeni.join(', ')) + '</small>' : '') + '</p>'; }).join('')]);
+    var vv = (S.d.vini || []).filter(function (v) { return (b.vini || []).indexOf(v.id) > -1; });
+    if (vv.length) sl.push(['', '<h2>Vini da proporre</h2>' + vv.map(function (v) { return '<p><b>' + esc(v.nome + (v.annata ? ' ' + v.annata : '')) + '</b>' + (v.racconto ? '<small>' + esc(v.racconto) + '</small>' : '') + '</p>'; }).join('')]);
+    var es = (S.d.carta || []).filter(function (c) { return (b.esauriti || []).indexOf(c.id) > -1; });
+    if (es.length || b.note_sala || b.note_cucina) sl.push(['', (es.length ? '<h2>Esauriti</h2><p>' + es.map(function (c) { return esc(c.nome); }).join(', ') + '</p>' : '') + (b.note_sala ? '<h2>Sala</h2><p>' + esc(b.note_sala).replace(/\n/g, '<br>') + '</p>' : '') + (b.note_cucina ? '<h2>Cucina</h2><p>' + esc(b.note_cucina).replace(/\n/g, '<br>') + '</p>' : '')]);
+    var i = 0, w = document.createElement('div'); w.className = 'br-riu'; w.id = 'riu';
+    function paint() { w.innerHTML = '<div class="br-rs ' + sl[i][0] + '">' + sl[i][1] + '</div><div class="br-rn"><button type="button" data-r="-1"' + (i ? '' : ' disabled') + '>‹</button><span>' + (i + 1) + ' / ' + sl.length + '</span><button type="button" data-r="1">' + (i < sl.length - 1 ? '›' : '✓') + '</button></div><button type="button" class="br-rx" aria-label="Chiudi">✕</button>'; bind(); }
+    function vai(d) { if (i + d >= sl.length) return chiudi(); i = Math.max(0, i + d); paint(); }
+    function chiudi() { w.remove(); document.removeEventListener('keydown', key); }
+    function key(e) { if (e.key === 'ArrowRight' || e.key === ' ') vai(1); else if (e.key === 'ArrowLeft') vai(-1); else if (e.key === 'Escape') chiudi(); }
+    function bind() { qa(w, '[data-r]').forEach(function (b2) { b2.onclick = function (e) { e.stopPropagation(); vai(+b2.dataset.r); }; }); q(w, '.br-rx').onclick = function (e) { e.stopPropagation(); chiudi(); }; q(w, '.br-rs').onclick = function (e) { vai(e.clientX < innerWidth / 3 ? -1 : 1); }; }
+    document.addEventListener('keydown', key); document.body.appendChild(w); paint();
+  }
+  // 6) checklist pronte da aggiungere
+  var MODELLI = [
+    ['apertura', 'Apertura sala', ['Accendere luci, musica e climatizzazione', 'Controllare la temperatura dei frigo vini', 'Lucidare bicchieri e posate dei tavoli', 'Apparecchiare secondo la mappa della serata', 'Ripassare allergie e VIP del briefing', 'Pane, burro e olio pronti in office', 'Carta dei vini e carta aggiornate con gli esauriti', 'Bagni controllati e profumati']],
+    ['chiusura', 'Chiusura sala', ['Sparecchiare e riapparecchiare per domani', 'Tovagliato sporco contato e in lavanderia', 'Bottiglie aperte tappate, datate e in frigo', 'Spegnere macchina del caffè e lavabicchieri', 'Cassa chiusa e foglio di recap scritto', 'Porte, luci e allarme']],
+    ['settimanale', 'Settimanale', ['Argenteria lucidata', 'Inventario cantina e bar', 'Pulizia profonda dei frigo vini', 'Controllo candele, fiori e decorazioni', 'Ordine del tovagliato']],
+    ['apertura', 'Bar', ['Ghiaccio pronto e contenitori pieni', 'Agrumi tagliati e garnish', 'Sciroppi e succhi freschi datati', 'Bottiglie aperte al loro posto', 'Bicchieri da cocktail in freezer']]
+  ];
+  function modelliSheet() {
+    K.sheet('<small class="sp-k">Checklist</small><h3 class="fd sp-h">Aggiungi da un modello</h3><p class="hint">Le voci si aggiungono alla checklist giusta; dopo le cambi come vuoi. Quelle già presenti non si doppiano.</p><div class="sp-menu">' +
+      MODELLI.map(function (m, i) { return '<button type="button" data-mo="' + i + '">' + IC.list + '<span><b>' + esc(m[1]) + '</b><small>' + m[2].length + ' voci · ' + m[0] + '</small></span></button>'; }).join('') + '</div>', function (sh) {
+      qa(sh, '[data-mo]').forEach(function (b) { b.onclick = function () {
+        var m = MODELLI[+b.dataset.mo], ci = (S.d.voci || []).filter(function (v) { return v.momento === m[0]; }), gia = ci.map(function (v) { return v.voce.toLowerCase(); });
+        var nuove = m[2].filter(function (x) { return gia.indexOf(x.toLowerCase()) < 0; }).map(function (x, k) { return { id: K.uuid(), owner_id: S.ws, momento: m[0], voce: x, ordine: ci.length + k + 1 }; });
+        if (!nuove.length) { K.toast('Ci sono già tutte'); return; }
+        K.post('br_check_voci', nuove).then(function () { K.closeSheet(); S.mom = m[0]; K.toast(nuove.length + ' voci aggiunte a ' + m[0]); return load().then(K.view); }).catch(K.fail);
+      }; });
+    });
+  }
+  // 7) riordino della dotazione: quanto serve per tornare sopra il minimo, pronto da mandare
+  function riordinoSheet(l) {
+    var qt = {}; l.forEach(function (x) { qt[x.id] = Math.max(x.minimo - x.quantita, Math.ceil(x.minimo * 1.25) - x.quantita); });
+    function testo() { return 'Riordino dotazione · ' + S.kname + '\n' + l.filter(function (x) { return qt[x.id] > 0; }).map(function (x) { return '· ' + qt[x.id] + ' ' + x.nome + ' (' + x.categoria + ')'; }).join('\n') + '\nGrazie!'; }
+    K.sheet('<small class="sp-k">Dotazione</small><h3 class="fd sp-h">Riordino</h3><p class="hint">Quanto serve per tornare un po’ sopra il minimo. Correggi e manda.</p>' +
+      l.map(function (x) { return '<div class="ca-or"><span><b>' + esc(x.nome) + '</b><small>ne avete ' + x.quantita + ' · minimo ' + x.minimo + (x.costo != null ? ' · ' + K.eur(x.costo) + '/pz' : '') + '</small></span>' + K.stepper('rq' + x.id.replace(/-/g, ''), qt[x.id], 0, 9999) + '</div>'; }).join('') +
+      '<p class="hint c" id="rTot"></p><button class="btn pri wide" id="rSh">' + IC.share + 'Manda il riordino</button>', function (sh) {
+      function tot() { var e = l.reduce(function (a, x) { return a + qt[x.id] * (+x.costo || 0); }, 0); q(sh, '#rTot').textContent = e ? 'Circa ' + K.eur(Math.round(e)) : ''; }
+      l.forEach(function (x) { K.bindStepper(sh, 'rq' + x.id.replace(/-/g, ''), function (v) { qt[x.id] = v; tot(); }); });
+      q(sh, '#rSh').onclick = function () { K.condividi('Riordino dotazione', testo()); };
+      tot();
+    });
+  }
+
   /* ══════════════ CHECKLIST ══════════════ */
   function oraM(t) { var x = String(t || '').split(':'); return +x[0] * 60 + (+x[1] || 0); }
   function viewChecklist(el) {
-    var tutte = (S.d.voci || []).filter(function (v) { return v.momento === S.mom; }), fatti = S.d.fatti || [], adm = K.can('admin');
+    var dow = dowDi(S.giorno), tutteAll = (S.d.voci || []).filter(function (v) { return v.momento === S.mom; }), fatti = S.d.fatti || [], adm = K.can('admin');
+    var tutte = tutteAll.filter(function (v) { return !v.giorni || !v.giorni.length || v.giorni.indexOf(dow) > -1; });
     var mie = !!K.lsGet('br_mie'), mioRuolo = S.role;
     var voci = mie ? tutte.filter(function (v) { return !v.ruolo || v.ruolo === mioRuolo; }) : tutte;
     function fatto(v) { return fatti.filter(function (f) { return f.voce_id === v.id; })[0]; }
@@ -199,9 +363,11 @@
     html += voci.length ? '<div class="br-list">' + voci.slice().sort(function (a, b) { return (a.entro ? oraM(a.entro) : 9999) - (b.entro ? oraM(b.entro) : 9999) || a.ordine - b.ordine; }).map(function (v) {
       var f = fatto(v), late = oggi && v.entro && !f && oraM(v.entro) < nm;
       return '<button type="button" class="br-c' + (f ? ' on' : '') + (late ? ' late' : '') + '" data-c="' + v.id + '"><i>' + IC.check + '</i><span><b>' + esc(v.voce) + '</b>' +
-        (f ? '<small>' + esc(f.nome || nome(f.fatto_da)) + ' · ' + K.hhmm(f.fatto_il) + (f.nota ? ' · «' + esc(f.nota) + '»' : '') + '</small>' : (v.entro || v.ruolo ? '<small>' + (v.entro ? 'entro le ' + String(v.entro).slice(0, 5) : '') + (v.entro && v.ruolo ? ' · ' : '') + (v.ruolo ? esc(ROLI[v.ruolo] || v.ruolo) : '') + '</small>' : '')) + '</span></button>';
+        (f ? '<small>' + esc(f.nome || nome(f.fatto_da)) + ' · ' + K.hhmm(f.fatto_il) + (f.nota ? ' · «' + esc(f.nota) + '»' : '') + '</small>' : (v.entro || v.ruolo ? '<small>' + (v.giorni && v.giorni.length ? 'solo ' + giorniTxt(v.giorni) + (v.entro || v.ruolo ? ' · ' : '') : '') + (v.entro ? 'entro le ' + String(v.entro).slice(0, 5) : '') + (v.entro && v.ruolo ? ' · ' : '') + (v.ruolo ? esc(ROLI[v.ruolo] || v.ruolo) : '') + '</small>' : '')) + '</span></button>';
     }).join('') + '</div>' : K.empty(IC.list, 'Checklist vuota', adm ? 'Parti dalla checklist di base (apertura, chiusura, settimanale) e cambiala come vuoi.' : 'Il maître la preparerà presto.', adm ? '<button class="btn pri" id="base">Usa la checklist di base</button>' : '');
-    if (adm && tutte.length) html += '<div class="sp-gbtns"><button class="btn" id="cAdd">' + IC.plus + 'Aggiungi una voce</button><button class="btn ghost" id="cEd">' + IC.edit + 'Orari, ruoli e voci</button></div>';
+    if (tutteAll.length > tutte.length) html += '<p class="hint">' + (tutteAll.length - tutte.length) + (tutteAll.length - tutte.length === 1 ? ' voce è' : ' voci sono') + ' di altri giorni della settimana.</p>';
+    if (adm && tutteAll.length) html += '<div class="sp-gbtns"><button class="btn" id="cAdd">' + IC.plus + 'Aggiungi una voce</button><button class="btn ghost" id="cEd">' + IC.edit + 'Orari, ruoli e voci</button></div>';
+    if (adm) html += '<button class="btn wide ghost br-mod" id="cMod">' + IX.copy + 'Aggiungi da un modello</button>';
     el.innerHTML = html;
     K.bindSeg(el, 'mM', function (v) { S.mom = v; K.view(); });
     q(el, '#cMie').onchange = function () { K.lsSet('br_mie', this.checked); K.view(); };
@@ -215,10 +381,11 @@
       K.post('br_check_fatti', nf).then(function () { if (S.d.fatti.filter(function (y) { return voci.some(function (z) { return z.id === y.voce_id; }); }).length === voci.length) K.toast('Checklist completata'); }).catch(function (e) { K.fail(e); K.reload(); });
     }; });
     if (K.$('base')) K.$('base').onclick = function () { K.rpc('br_base', { p_owner: S.ws }).then(function () { K.toast('Checklist e dotazione di base pronte'); return load().then(K.view); }).catch(K.fail); };
-    if (K.$('cAdd')) K.$('cAdd').onclick = function () { voceSheet(null, tutte.length); };
+    if (K.$('cAdd')) K.$('cAdd').onclick = function () { voceSheet(null, tutteAll.length); };
+    if (K.$('cMod')) K.$('cMod').onclick = modelliSheet;
     if (K.$('cEd')) K.$('cEd').onclick = function () {
-      K.sheet('<small class="sp-k">Checklist · ' + S.mom + '</small><h3 class="fd sp-h">Orari, ruoli e voci</h3><p class="hint">Tocca una voce per darle un orario («entro le 19:00») e un ruolo: chi è in ritardo si vede subito.</p><div class="panel sp-carta">' + tutte.map(function (v) { return '<button type="button" class="sp-ci2" data-ve="' + v.id + '"><span class="sp-n"><b>' + esc(v.voce) + '</b><small>' + (v.entro ? 'entro le ' + String(v.entro).slice(0, 5) : 'senza orario') + ' · ' + (v.ruolo ? esc(ROLI[v.ruolo] || v.ruolo) : 'tutti') + '</small></span>' + IC.chev + '</button>'; }).join('') + '</div>',
-        function (sh) { qa(sh, '[data-ve]').forEach(function (b2) { b2.onclick = function () { voceSheet(tutte.filter(function (v) { return v.id === b2.dataset.ve; })[0]); }; }); }, { tall: tutte.length > 6 });
+      K.sheet('<small class="sp-k">Checklist · ' + S.mom + '</small><h3 class="fd sp-h">Orari, ruoli e voci</h3><p class="hint">Tocca una voce per darle un orario («entro le 19:00») e un ruolo: chi è in ritardo si vede subito.</p><div class="panel sp-carta">' + tutteAll.map(function (v) { return '<button type="button" class="sp-ci2" data-ve="' + v.id + '"><span class="sp-n"><b>' + esc(v.voce) + '</b><small>' + (v.entro ? 'entro le ' + String(v.entro).slice(0, 5) : 'senza orario') + ' · ' + (v.ruolo ? esc(ROLI[v.ruolo] || v.ruolo) : 'tutti') + '</small></span>' + IC.chev + '</button>'; }).join('') + '</div>',
+        function (sh) { qa(sh, '[data-ve]').forEach(function (b2) { b2.onclick = function () { voceSheet(tutteAll.filter(function (v) { return v.id === b2.dataset.ve; })[0]); }; }); }, { tall: tutteAll.length > 6 });
     };
   }
   // 7) la voce: testo, entro che ora, di quale ruolo
@@ -226,10 +393,14 @@
     K.sheet('<small class="sp-k">Checklist · ' + S.mom + '</small><h3 class="fd sp-h">' + (v ? 'La voce' : 'Nuova voce') + '</h3>' +
       K.fld('Cosa', '<input id="vT" maxlength="120" value="' + esc(v ? v.voce : '') + '">') +
       '<div class="grid2">' + K.fld('Entro le', '<input id="vE" type="time" value="' + (v && v.entro ? String(v.entro).slice(0, 5) : '') + '">') + K.fld('Di chi', '<select id="vR"><option value="">Tutti</option>' + Object.keys(ROLI).filter(function (k) { return k !== 'owner' && k !== 'admin'; }).map(function (k) { return '<option value="' + k + '"' + (v && v.ruolo === k ? ' selected' : '') + '>' + ROLI[k] + '</option>'; }).join('') + '</select>') + '</div>' +
+      '<label class="fld"><span>Quali giorni <small class="hint">(nessuno = tutti i giorni)</small></span></label><div class="pills br-gg">' + GG.map(function (g, i) { return '<button type="button" class="pill' + (v && (v.giorni || []).indexOf(i + 1) > -1 ? ' on' : '') + '" data-gg="' + (i + 1) + '">' + g + '</button>'; }).join('') + '</div>' +
       '<div class="row sp-acts"><button class="btn pri" id="vOk">Salva</button>' + (v ? '<button class="btn danger" id="vDel">' + IC.trash + 'Togli</button>' : '') + '</div>',
     function (sh) {
+      var gs = v && v.giorni ? v.giorni.slice() : [];
+      qa(sh, '[data-gg]').forEach(function (b) { b.onclick = function () { var g = +b.dataset.gg, i = gs.indexOf(g); if (i > -1) gs.splice(i, 1); else gs.push(g); b.classList.toggle('on', i < 0); }; });
       q(sh, '#vOk').onclick = function () {
         var body = { voce: q(sh, '#vT').value.trim().slice(0, 120), entro: q(sh, '#vE').value || null, ruolo: q(sh, '#vR').value || null }; if (!body.voce) { q(sh, '#vT').focus(); return; }
+        if (gs.length || (v && 'giorni' in v)) body.giorni = gs.length && gs.length < 7 ? gs.sort() : null;
         (v ? K.rest('br_check_voci?id=eq.' + v.id, { method: 'PATCH', headers: { Prefer: 'return=minimal' }, body: body }) : K.post('br_check_voci', Object.assign({ id: K.uuid(), owner_id: S.ws, momento: S.mom, ordine: (n || 0) + 1 }, body)))
           .then(function () { K.closeSheet(); return load().then(K.view); }).catch(K.fail);
       };
@@ -262,6 +433,7 @@
     // 10) rotture e perdite del mese, e cosa riordinare
     if (l.length) html += '<section class="sp-hero br-dh"><div class="sp-hero-t"><small>Questo mese</small><h2 class="fd">' + (pezzi ? pezzi + (pezzi === 1 ? ' pezzo rotto o perso' : ' pezzi rotti o persi') : 'Niente rotto') + '</h2><p>' + (euro ? 'circa ' + K.eur(Math.round(euro)) + ' da ricomprare' : pezzi ? 'aggiungi il costo agli articoli per vedere quanto vale' : 'Segna le rotture con un tocco: si vede dove si perde di più.') + '</p></div>' +
       '<div class="sp-kpi"><div><b>' + sotto.length + '</b><span>sotto scorta</span></div><div><b>' + (rot[0] ? esc(rot[0].nome.split(' ')[0]) : '—') + '</b><span>si rompe di più</span></div><div><b>' + l.length + '</b><span>articoli</span></div></div></section>';
+    if (sotto.length && adm) html += '<button type="button" class="btn wide br-rio" id="dRio">' + IC.share + 'Riordina ' + sotto.length + (sotto.length === 1 ? ' articolo' : ' articoli') + '</button>';
     html += sotto.length ? '<div class="sp-alw">' + IC.warn + '<span><b>Da riordinare:</b> ' + sotto.map(function (x) { return esc(x.nome) + ' (' + x.quantita + '/' + x.minimo + (x.costo != null ? ', ~' + K.eur(Math.round((x.minimo - x.quantita) * x.costo)) : '') + ')'; }).join(', ') + '</span></div>' : (l.length ? '<p class="hint">' + IC.check + ' Tutto sopra la scorta minima.</p>' : '');
     html += cats.map(function (c) {
       return '<h3 class="h3">' + esc(c) + '<small>' + l.filter(function (x) { return x.categoria === c; }).reduce(function (a, x) { return a + x.quantita; }, 0) + ' pz</small></h3><div class="panel sp-carta">' + l.filter(function (x) { return x.categoria === c; }).map(function (x) {
@@ -273,6 +445,7 @@
     if (!l.length) html += K.empty(IC.box, 'Dotazione vuota', adm ? 'Parti dalla dotazione di base (posate, tovagliato, cristalli, porcellane) e adattala.' : 'Il maître la preparerà presto.', adm ? '<button class="btn pri" id="base">Usa la dotazione di base</button>' : '');
     if (adm && l.length) html += '<button class="btn wide" id="dAdd">' + IC.plus + 'Aggiungi un articolo</button>';
     el.innerHTML = html;
+    if (K.$('dRio')) K.$('dRio').onclick = function () { riordinoSheet(sotto); };
     l.forEach(function (x) {
       var t = null, prima = x.quantita;
       K.bindStepper(el, 'q' + x.id.replace(/-/g, ''), function (v) {

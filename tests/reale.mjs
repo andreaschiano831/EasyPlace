@@ -251,6 +251,16 @@ await step('Briefing salvato, esaurito fuori carta, checklist e dotazione', asyn
   await A.pg.click('.br-d:has-text("Calici acqua") [data-rot]'); await A.pg.waitForTimeout(500); await A.pg.click('#rOk'); await A.pg.waitForTimeout(1300);
   if (!(await db("select 1 from br_dot_mov where motivo='rottura' and delta=-1")).length) throw new Error('rottura');
 });
+await step('Briefing v3: diario del servizio e orari della squadra sul database vero', async () => {
+  await A.pg.vai('/briefing/');
+  await A.pg.fill('#dTx', 'Fornitore del pane in ritardo'); await A.pg.click('#dOk'); await A.pg.waitForTimeout(1200);
+  const d = await db("select categoria, by_user from br_diario where owner_id=$1 and testo like 'Fornitore del pane%'", [CAPO]);
+  if (d.length !== 1 || d[0].by_user !== CAPO) throw new Error('diario: ' + JSON.stringify(d));
+  await A.pg.click('#orB'); await A.pg.waitForTimeout(400); await A.pg.fill('#sheet [data-oi]', '17:45'); await A.pg.click('#oOk'); await A.pg.waitForTimeout(1500);
+  const o = await db("select orari from br_briefing where owner_id=$1 and giorno=current_date and orari <> '{}'::jsonb", [CAPO]);
+  if (!o.length || !/17:45/.test(JSON.stringify(o[0].orari))) throw new Error('orari: ' + JSON.stringify(o));
+});
+
 console.log('Back end');
 await step('Eventi scritti dal database: diario nella home, database aggiornato', async () => {
   const ev = await db("select tipo from sala_eventi where owner_id=$1", [CAPO]);

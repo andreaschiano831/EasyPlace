@@ -663,6 +663,8 @@ await step('Cantina v3: in arrivo, costi saliti, da bere, vitigno, storia del co
 
 await step('Briefing con le prenotazioni, esauriti tolti dalla carta, checklist, dotazione', async () => {
   const { pg, errs, ctx } = await page('/briefing/', { seed: 1 });
+  await pg.evaluate(() => { const d = JSON.parse(sessionStorage.getItem('__mockdb')), o = { 'Laura Conti': '20:00:00', 'Mr. & Mrs. Taylor': '20:30:00', 'Greco': '21:00:00', 'Marino': '21:00:00' }; d.pr_prenotazioni.forEach((p) => { if (o[p.nome] && p.stato !== 'no_show' && p.giorno >= new Date(Date.now() - 864e5).toISOString().slice(0, 10)) p.ora = o[p.nome]; }); d.br_briefing.forEach((b) => { b.servizio = 'cena'; }); sessionStorage.setItem('__mockdb', JSON.stringify(d)); });
+  await pg.reload(); await pg.waitForTimeout(1200); if (await pg.$('#bS [data-v="cena"]:not(.on)')) { await pg.click('#bS [data-v="cena"]'); await pg.waitForTimeout(800); }
   const t = await pg.textContent('#main');
   if (!/Allergie/.test(t) || !/Taylor/.test(t) || !/Luna di miele/.test(t) || !/VIP/.test(t)) throw new Error('briefing: ' + t.slice(0, 300));
   await pg.click('[data-es]:has-text("Babà")'.replace('Babà', 'Delizia'));
@@ -686,6 +688,8 @@ await step('Briefing con le prenotazioni, esauriti tolti dalla carta, checklist,
 
 await step('Briefing v2: arrivi e squadra, ranghi, piatti del giorno in carta, vini da proporre, chi non ha letto, checklist con orari e note, rotture', async () => {
   const { pg, errs, ctx } = await page('/briefing/', { seed: 1 });
+  await pg.evaluate(() => { const d = JSON.parse(sessionStorage.getItem('__mockdb')), o = { 'Laura Conti': '20:00:00', 'Mr. & Mrs. Taylor': '20:30:00', 'Greco': '21:00:00', 'Marino': '21:00:00' }; d.pr_prenotazioni.forEach((p) => { if (o[p.nome] && p.stato !== 'no_show' && p.giorno >= new Date(Date.now() - 864e5).toISOString().slice(0, 10)) p.ora = o[p.nome]; }); d.br_briefing.forEach((b) => { b.servizio = 'cena'; }); sessionStorage.setItem('__mockdb', JSON.stringify(d)); });
+  await pg.reload(); await pg.waitForTimeout(1200); if (await pg.$('#bS [data-v="cena"]:not(.on)')) { await pg.click('#bS [data-v="cena"]'); await pg.waitForTimeout(800); }
   if ((await pg.$$('.br-arr .br-ar')).length < 2 || !(await pg.$('.br-sq .br-rg'))) throw new Error('arrivi o squadra');
   await pg.click('.br-asg summary'); await pg.selectOption('[data-rg="u2"]', 'Rango 1'); await pg.waitForTimeout(600);
   let db = await pg.evaluate(() => JSON.parse(sessionStorage.getItem('__mockdb')));
@@ -717,6 +721,54 @@ await step('Briefing v2: arrivi e squadra, ranghi, piatti del giorno in carta, v
   await shot(pg, '37-dotazione-v2');
   if (errs.length) throw new Error(errs[0]);
   await ctx.close(); ok('Arrivi con il rango, squadra e ranghi, piatto del giorno in carta con allergeni, vino da proporre, chi non ha letto, voce con orario in ritardo e nota, rotture del mese');
+});
+
+await step('Briefing v3: diario di ieri, da spingere, settimana, allergeni, riunione, diario, orari, modelli, voci per giorno, riordino', async () => {
+  const { pg, errs, ctx } = await page('/briefing/', { seed: 1 });
+  const DB = () => pg.evaluate(() => JSON.parse(sessionStorage.getItem('__mockdb')));
+  await pg.evaluate(() => {
+    const d = JSON.parse(sessionStorage.getItem('__mockdb')), o = { 'Laura Conti': '20:00:00', 'Mr. & Mrs. Taylor': '20:30:00', 'Greco': '21:00:00' };
+    d.pr_prenotazioni.forEach((p) => { if (o[p.nome] && p.stato === 'confermata') p.ora = o[p.nome]; });
+    const fal = d.ca_vini.find((v) => v.nome === 'Falanghina'), oggi = new Date(), k = oggi.getFullYear() + '-' + String(oggi.getMonth() + 1).padStart(2, '0') + '-' + String(oggi.getDate()).padStart(2, '0');
+    d.br_briefing = d.br_briefing.filter((b) => b.giorno !== k); d.br_briefing.push({ owner_id: 'u1', giorno: k, servizio: 'cena', obiettivo: 'Proporre il calice di Falanghina', vini: [fal.id], esauriti: [], letto_da: [], piatti: [], updated_by: 'u1', updated_at: new Date().toISOString() });
+    d.sv_righe.push({ id: 'rv1', owner_id: 'u1', seduta_id: d.sv_sedute[0].id, carta_id: 'k' + fal.id, nome: 'Calice · Falanghina', qta: 2, prezzo: 9, portata: 0, stato: 'servito' });
+    d.br_dotazione[0].minimo = d.br_dotazione[0].quantita + 10;
+    sessionStorage.setItem('__mockdb', JSON.stringify(d));
+  });
+  await pg.reload(); await pg.waitForTimeout(1200);
+  if (await pg.$('#bS [data-v="cena"]:not(.on)')) { await pg.click('#bS [data-v="cena"]'); await pg.waitForTimeout(800); }
+  if (!/lavabicchieri/.test(await pg.textContent('.br-ieri'))) throw new Error('diario di ieri');
+  if (!/Falanghina/.test(await pg.textContent('.br-sp')) || (await pg.textContent('.br-spi b')).trim() !== '2') throw new Error('da spingere: ' + await pg.textContent('.br-sp'));
+  if (!/Studio Ferrara/.test(await pg.textContent('.br-wkl'))) throw new Error('settimana in vista');
+  await shot(pg, '31-briefing-v3', true);
+  await pg.click('#tAll'); await pg.waitForTimeout(400);
+  if ((await pg.$$('.br-mx tbody tr')).length < 5 || !(await pg.$('.br-mx th.st'))) throw new Error('allergeni della carta');
+  await shot(pg, '32-allergeni');
+  await pg.keyboard.press('Escape'); await pg.waitForTimeout(300);
+  await pg.click('#tRiu'); await pg.waitForTimeout(300);
+  if (!/coperti/.test(await pg.textContent('.br-riu'))) throw new Error('riunione');
+  await pg.click('.br-rn [data-r="1"]'); await pg.waitForTimeout(150);
+  if (!(await pg.$('.br-rs.al'))) throw new Error('riunione: allergie');
+  await shot(pg, '33-riunione');
+  await pg.click('.br-rx'); await pg.waitForTimeout(200);
+  if (await pg.$('.br-riu')) throw new Error('riunione non chiusa');
+  await pg.fill('#dTx', 'D3 ha chiesto il conto separato'); await pg.click('#dOk'); await pg.waitForTimeout(500);
+  if ((await DB()).br_diario.length !== 3) throw new Error('diario');
+  await pg.click('#orB'); await pg.waitForTimeout(300); await pg.fill('#sheet [data-oi]', '18:30'); await pg.click('#oOk'); await pg.waitForTimeout(700);
+  if (!/18:30/.test(await pg.textContent('.br-orl'))) throw new Error('orari nella squadra');
+  await pg.click('.tabbar [data-t="checklist"]'); await pg.waitForTimeout(400);
+  const n0 = (await DB()).br_check_voci.length;
+  await pg.click('#cMod'); await pg.waitForTimeout(300); await pg.click('[data-mo="2"]'); await pg.waitForTimeout(600);
+  if ((await DB()).br_check_voci.length <= n0) throw new Error('modello');
+  await pg.click('#cAdd'); await pg.waitForTimeout(300); await pg.fill('#vT', 'Lucidare il carrello dei formaggi');
+  const dw = (new Date().getDay() + 6) % 7 + 1, altro = dw === 7 ? 1 : dw + 1;
+  await pg.click('[data-gg="' + altro + '"]'); await pg.click('#vOk'); await pg.waitForTimeout(600);
+  if (/Lucidare il carrello/.test(await pg.textContent('#main')) || !/di altri giorni/.test(await pg.textContent('#main'))) throw new Error('voce di un altro giorno');
+  await pg.click('.tabbar [data-t="dotazione"]'); await pg.waitForTimeout(400);
+  await pg.click('#dRio'); await pg.waitForTimeout(300);
+  if (!/Riordino/.test(await pg.textContent('#sheet'))) throw new Error('riordino');
+  if (errs.length) throw new Error(errs[0]);
+  await ctx.close(); ok('Diario di ieri, da spingere con i venduti, settimana in vista, allergeni della carta, riunione a schermo intero, diario, orari, modelli, voci per giorno, riordino');
 });
 
 await step('Commis: legge il briefing e segna «letto», niente modifica', async () => {
