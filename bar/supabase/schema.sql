@@ -88,6 +88,23 @@ alter table public.ba_movimenti add column if not exists costo_prima numeric(10,
 alter table public.ba_movimenti add column if not exists costo_dopo numeric(10,2);
 alter table public.ba_movimenti drop constraint if exists ba_movimenti_tipo_check;
 alter table public.ba_movimenti add constraint ba_movimenti_tipo_check check (tipo in ('carico','vendita','rottura','omaggio','uso','inventario','costo'));
+-- v3: gradazione, da quando è aperta, preparazioni della casa (sciroppi, cordial: ricetta, resa e giorni di tenuta)
+alter table public.ba_bottiglie add column if not exists abv numeric(4,1) check (abv is null or abv between 0 and 100);
+alter table public.ba_bottiglie add column if not exists aperta_il timestamptz;
+alter table public.ba_bottiglie add column if not exists ricetta jsonb check (ricetta is null or jsonb_typeof(ricetta) = 'object');   -- {"ingredienti":[{b,nome,cl,costo}], "resa": cl, "giorni": n}
+alter table public.ba_bottiglie drop constraint if exists ba_bottiglie_categoria_check;
+alter table public.ba_bottiglie add constraint ba_bottiglie_categoria_check check (categoria in ('gin','vodka','rum','whisky','tequila','brandy','amaro','liquore','vermouth','aperitivo','vino','birra','bibita','sciroppo','preparazione','altro'));
+create or replace function public.ba_aperta_il() returns trigger language plpgsql set search_path = public as $$
+begin
+  if tg_op = 'INSERT' then
+    if new.aperta > 0 and new.aperta_il is null then new.aperta_il := now(); end if;
+  elsif new.aperta = 0 then new.aperta_il := null;
+  elsif old.aperta = 0 or (new.piene < old.piene and new.aperta > old.aperta) then new.aperta_il := now();   -- se n'è aperta una nuova (non quando si annulla una vendita)
+  end if;
+  return new;
+end $$;
+drop trigger if exists ba_aperta_il on public.ba_bottiglie;
+create trigger ba_aperta_il before insert or update of aperta, piene on public.ba_bottiglie for each row execute function public.ba_aperta_il();
 create index if not exists ba_mov_bott on public.ba_movimenti(bottiglia_id, at desc);
 create index if not exists ba_mov_owner on public.ba_movimenti(owner_id, at desc);
 create index if not exists ba_mov_riga on public.ba_movimenti(riga_id);
@@ -371,7 +388,9 @@ returns jsonb language sql stable security invoker set search_path = public as $
     'bic_mov', coalesce((select jsonb_agg(m order by m.at desc) from (select * from public.ba_bic_mov where owner_id = p_owner and at > now() - interval '60 days' order by at desc limit 200) m), '[]'::jsonb),
     -- l'ultimo cambio di costo di ogni bottiglia nell'ultimo anno
     'costi', coalesce((select jsonb_agg(x) from (select distinct on (bottiglia_id) jsonb_build_object('bottiglia_id', bottiglia_id, 'at', at, 'prima', costo_prima, 'dopo', costo_dopo) x
-      from public.ba_movimenti where owner_id = p_owner and tipo = 'costo' and at > now() - interval '365 days' order by bottiglia_id, at desc) q), '[]'::jsonb)
+      from public.ba_movimenti where owner_id = p_owner and tipo = 'costo' and at > now() - interval '365 days' order by bottiglia_id, at desc) q), '[]'::jsonb),
+    -- v3: le impostazioni del bar (costo % che si vuole tenere sui drink)
+    'impostazioni', coalesce((select m.settings from public.sala_moduli m where m.owner_id = p_owner and m.module_id = 'bar'), '{}'::jsonb)
   );
 $$;
 revoke all on function public.ba_stato(uuid) from public;
@@ -442,11 +461,49 @@ begin
   insert into public.ba_bic_mov(owner_id, bicchiere_id, at, delta, motivo, costo, nota, demo) values (p_owner, g, now() - interval '2 days', -2, 'rottura', 17.8, 'Caduti dal vassoio', true);
   select id into f from public.ba_bicchieri where owner_id = p_owner and demo and nome = 'Coppa Nick & Nora';
   insert into public.ba_bic_mov(owner_id, bicchiere_id, at, delta, motivo, costo, nota, demo) values (p_owner, f, now() - interval '5 days', -1, 'rottura', 11, 'Lavastoviglie', true);
+  -- v3: gradazioni, un vermouth aperto da troppo, una conta con una perdita, un cordial fatto in casa
+  update public.ba_bottiglie x set abv = d.a from (values ('Gin Mare',42.7),('Tanqueray No. Ten',47.3),('Malfy Gin Limone',41),('Belvedere',40),('Diplomático Reserva Exclusiva',40),('Lagavulin 16',43),
+      ('Campari',25),('Aperol',11),('Vermouth del Professore Rosso',18),('Sciroppo di zucchero',0)) d(n, a) where x.owner_id = p_owner and x.demo and x.nome = d.n;
+  update public.ba_bottiglie set aperta_il = now() - interval '41 days' where owner_id = p_owner and demo and nome = 'Vermouth del Professore Rosso';
+  insert into public.ba_movimenti(owner_id, bottiglia_id, at, tipo, delta, valore, nota, demo)
+    select p_owner, id, now() - interval '4 days', 'inventario', -0.15, round(-0.15 * costo, 2), 'Conta del bancone', true from public.ba_bottiglie where owner_id = p_owner and demo and nome = 'Gin Mare';
+  insert into public.ba_bottiglie(owner_id, nome, categoria, misura, formato, piene, aperta, dose, minimo, costo, posizione, ricetta, demo) values
+    (p_owner, 'Cordial al limone di Amalfi', 'preparazione', 'cl', 50, 0, 0.6, 2, 1, 3.2, 'Frigo bar',
+     '{"ingredienti":[{"nome":"Succo di limone","cl":25,"costo":1.5},{"nome":"Zucchero","cl":25,"costo":0.6},{"nome":"Scorze e acido citrico","cl":0,"costo":1.1}],"resa":50,"giorni":10}'::jsonb, true);
+  update public.ba_bottiglie set aperta_il = now() - interval '6 days' where owner_id = p_owner and demo and nome = 'Cordial al limone di Amalfi';
   -- i vecchi «Bevande» demo del Servizio restano; i drink entrano nella carta
   perform public.ba_sync_carta(p_owner);
   select count(*) into n from public.ba_bottiglie where owner_id = p_owner and demo;
   return n;
 end $$;
+-- v3: un drink da proporre nel briefing del servizio (dal Bar), e i drink proposti con quanti ne sono usciti
+alter table public.br_briefing add column if not exists drink uuid[] not null default '{}';
+create or replace function public.br_spingi_drink(p_owner uuid, p_giorno date, p_servizio text, p_drink uuid, p_togli boolean default false)
+returns int language plpgsql security definer set search_path = public as $$
+declare n int;
+begin
+  if not public.wl_can_lead(p_owner) and not public.ba_puo(p_owner) then raise exception 'I drink da proporre li scelgono barman, sommelier, maître e admin'; end if;
+  if p_servizio not in ('pranzo','cena') then raise exception 'Servizio sconosciuto'; end if;
+  if not exists (select 1 from public.ba_drink where id = p_drink and owner_id = p_owner) then raise exception 'Drink non trovato'; end if;
+  perform set_config('br.zitto', '1', true);
+  insert into public.br_briefing(owner_id, giorno, servizio, drink, updated_by, updated_at) values (p_owner, p_giorno, p_servizio, case when p_togli then '{}' else array[p_drink] end, auth.uid(), now())
+  on conflict (owner_id, giorno, servizio) do update set drink = case when p_togli then array_remove(br_briefing.drink, p_drink) when p_drink = any(br_briefing.drink) then br_briefing.drink else br_briefing.drink || p_drink end;
+  perform set_config('br.zitto', '', true);
+  select coalesce(array_length(drink, 1), 0) into n from public.br_briefing where owner_id = p_owner and giorno = p_giorno and servizio = p_servizio;
+  return n;
+end $$;
+create or replace function public.br_drink_oggi(p_owner uuid, p_giorno date, p_servizio text)
+returns jsonb language sql stable security invoker set search_path = public as $$
+  select coalesce(jsonb_agg(jsonb_build_object('id', d.id, 'nome', d.nome, 'prezzo', d.prezzo, 'venduti', (
+      select coalesce(sum(r.qta), 0) from public.sv_righe r join public.sv_carta c on c.id = r.carta_id join public.sv_sedute s on s.id = r.seduta_id
+       where c.bar_drink_id = d.id and r.omaggio is null and (s.aperta_il at time zone 'Europe/Rome')::date = p_giorno
+         and (case when p_servizio = 'pranzo' then extract(hour from s.aperta_il at time zone 'Europe/Rome') < 16 else extract(hour from s.aperta_il at time zone 'Europe/Rome') >= 16 end)))), '[]'::jsonb)
+    from public.br_briefing b join public.ba_drink d on d.id = any(b.drink)
+   where b.owner_id = p_owner and b.giorno = p_giorno and b.servizio = p_servizio;
+$$;
+revoke all on function public.br_spingi_drink(uuid, date, text, uuid, boolean), public.br_drink_oggi(uuid, date, text) from public;
+grant execute on function public.br_spingi_drink(uuid, date, text, uuid, boolean), public.br_drink_oggi(uuid, date, text) to authenticated;
+
 revoke all on function public.ba_demo(uuid, boolean) from public;
 grant execute on function public.ba_demo(uuid, boolean) to authenticated;
 
@@ -460,6 +517,6 @@ do $$ declare t text; begin
   end if;
 end $$;
 
-insert into public.sala_schema(file, versione) values ('bar', 2) on conflict (file) do update set versione = excluded.versione, at = now();
+insert into public.sala_schema(file, versione) values ('bar', 3) on conflict (file) do update set versione = excluded.versione, at = now();
 notify pgrst, 'reload schema';
 -- ═══ Fine: se vedi questa riga hai copiato tutto ═══

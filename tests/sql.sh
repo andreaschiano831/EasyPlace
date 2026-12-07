@@ -217,7 +217,7 @@ r=$(as $COMMIS commis@x.it "select (public.sala_recap_applica('$CAPO', null, '$R
 as $CAPO capo@x.it "update public.brigata set role='commis' where email='commis@x.it'" >/dev/null
 # ── BAR ──
 O="owner_id='$CAPO'"
-r=$(as $CAPO capo@x.it "select jsonb_array_length((public.ba_stato('$CAPO'))->'bottiglie')"); chk "bar demo: 18 bottiglie" "$r" "18"
+r=$(as $CAPO capo@x.it "select jsonb_array_length((public.ba_stato('$CAPO'))->'bottiglie')"); chk "bar demo: 19 bottiglie (con il cordial della casa)" "$r" "19"
 r=$(as $CAPO capo@x.it "select count(*) filter (where bar_drink_id is not null)||'/'||count(*) filter (where bar_bott_id is not null) from public.sv_carta where $O"); chk "bar › carta del Servizio: 9 drink e 7 bottiglie in carta" "$r" "9/7"
 r=$(as $COMMIS commis@x.it "with u as (update public.ba_bottiglie set prezzo=1 where $O returning 1) select count(*) from u"); chk "bar: il commis non cambia i prezzi" "$r" "0"
 r=$(asx $COMMIS commis@x.it "select public.ba_muovi((select id from public.ba_bottiglie where $O and nome='Gin Mare'), 'carico', 6)" | grep -c "barman, sommelier" || true); chk "bar: il commis non carica" "$r" "1"
@@ -246,6 +246,18 @@ r=$(asx $COMMIS commis@x.it "select public.ba_costo((select id from public.ba_bo
 r=$(as $COMMIS commis@x.it "select (public.ba_bic_muovi((select id from public.ba_bicchieri where $O and nome='Tumbler basso'), 2, 'rottura')).quantita"); chk "bicchieri: due tumbler rotti" "$r" "44"
 r=$(as $CAPO capo@x.it "select costo from public.ba_bic_mov where $O and motivo='rottura' and not demo"); chk "bicchieri: la rottura costa 13 €" "$r" "13.00"
 r=$(as $CAPO capo@x.it "select (select x->>'qta' from jsonb_array_elements((public.ba_stato('$CAPO'))->'venduti') x where x->>'drink_id' = (select id::text from public.ba_drink where $O and nome='Gin Tonic Mediterraneo'))"); chk "bar: i drink venduti dalle comande" "$r" "1"
+# ── bar v3: aperta da quando, cordial della casa, drink da proporre nel briefing ──
+r=$(as $CAPO capo@x.it "select (now() - aperta_il) > interval '40 days' from public.ba_bottiglie where owner_id='$CAPO' and nome like 'Vermouth del Prof%'"); chk "vermouth aperto da più di 40 giorni" "$r" "t"
+as $CAPO capo@x.it "update public.ba_bottiglie set aperta=0 where owner_id='$CAPO' and nome='Belvedere'" >/dev/null
+r=$(as $CAPO capo@x.it "select aperta_il is null from public.ba_bottiglie where owner_id='$CAPO' and nome='Belvedere'"); chk "finita la bottiglia, niente data di apertura" "$r" "t"
+as $CAPO capo@x.it "update public.ba_bottiglie set aperta=0.95, piene=piene-1 where owner_id='$CAPO' and nome='Belvedere'" >/dev/null
+r=$(as $CAPO capo@x.it "select now() - aperta_il < interval '1 minute' from public.ba_bottiglie where owner_id='$CAPO' and nome='Belvedere'"); chk "aperta una nuova: la data riparte" "$r" "t"
+r=$(as $CAPO capo@x.it "select (ricetta->>'resa')||'/'||categoria from public.ba_bottiglie where owner_id='$CAPO' and nome like 'Cordial%'"); chk "preparazione della casa con la ricetta" "$r" "50/preparazione"
+DN=$(as $CAPO capo@x.it "select id from public.ba_drink where owner_id='$CAPO' and nome='Negroni'")
+E1=$(as $CAPO capo@x.it "select count(*) from public.sala_eventi where owner_id='$CAPO' and tipo='briefing'")
+r=$(as $CAPO capo@x.it "select public.br_spingi_drink('$CAPO', current_date, 'cena', '$DN')||'/'||public.br_spingi_drink('$CAPO', current_date, 'cena', '$DN')"); chk "drink proposto nel briefing (una volta)" "$r" "1/1"
+r=$(as $CAPO capo@x.it "select (public.br_drink_oggi('$CAPO', current_date, 'cena'))->0->>'nome'"); chk "il briefing vede il drink proposto" "$r" "Negroni"
+r=$(as $CAPO capo@x.it "select public.br_spingi_drink('$CAPO', current_date, 'cena', '$DN', true)")"/"$(as $CAPO capo@x.it "select count(*) from public.sala_eventi where owner_id='$CAPO' and tipo='briefing'"); chk "tolto, e nessun avviso di briefing" "$r" "0/$E1"
 # ── OSPITALITÀ ──
 r=$(as $CAPO capo@x.it "select jsonb_array_length(x->'camere')||'/'||jsonb_array_length(x->'pacchetti')||'/'||jsonb_array_length(x->'soggiorni')||'/'||jsonb_array_length(x->'ordini') from public.os_stato('$CAPO', current_date) x"); chk "ospitalità demo: 12 camere, 5 pacchetti, 7 soggiorni, 2 room dining" "$r" "12/5/7/2"
 r=$(as 33333333-3333-3333-3333-333333333333 altro@x.it "select jsonb_array_length((public.os_stato('$CAPO', current_date))->'soggiorni')"); chk "estraneo: non vede i soggiorni" "$r" "0"

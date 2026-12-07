@@ -421,6 +421,19 @@ await step('Ospitalità: check-in, room dining incluso, soggiorno nuovo con la s
 });
 if (A.errs.length) ko('errori nella pagina del titolare: ' + A.errs.slice(0, 3).join(' | ')); else ok('Nessun errore nelle pagine del titolare');
 
+await step('Bar v3: drink proposto nel briefing e visto dal Briefing, sul database vero', async () => {
+  await A.pg.vai('/bar/'); await A.pg.click('.tabbar [data-t="drink"]'); await A.pg.waitForTimeout(600);
+  if (!(await A.pg.$('.ba-d:has-text("Negroni")'))) throw new Error('niente Negroni: ' + (await A.pg.textContent('#main')).slice(0, 300));
+  await A.pg.click('.ba-d:has-text("Negroni")'); await A.pg.waitForTimeout(500);
+  if (!(await A.pg.$('#dPr'))) throw new Error('niente «Proponilo»: ' + (await A.pg.textContent('#sheet')).slice(0, 300) + ' mods=' + await A.pg.evaluate(() => JSON.stringify(Object.keys(localStorage).filter((k) => /mods/.test(k)).map((k) => localStorage.getItem(k)))));
+  await A.pg.click('#dPr'); await A.pg.waitForTimeout(1500);
+  const r = await db("select count(*)::int n from br_briefing b join ba_drink d on d.id = any(b.drink) where b.owner_id=$1 and d.nome='Negroni'", [CAPO]);
+  if (r[0].n !== 1) throw new Error('drink non proposto');
+  await A.pg.vai('/briefing/'); await A.pg.waitForTimeout(800);
+  if (await A.pg.$('#bS [data-v="' + (new Date().getHours() < 16 ? 'pranzo' : 'cena') + '"]:not(.on)')) { await A.pg.click('#bS [data-v="' + (new Date().getHours() < 16 ? 'pranzo' : 'cena') + '"]'); await A.pg.waitForTimeout(800); }
+  if (!/Negroni/.test(await A.pg.textContent('.br-sp'))) throw new Error('il briefing non lo vede');
+});
+
 console.log('Commis (invitato)');
 const C = await contesto(COMMIS, 'commis@x.it', 'Marco Rossi');
 await step('Link d’invito: entra nella sala del titolare', async () => {

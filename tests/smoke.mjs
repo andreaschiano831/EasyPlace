@@ -910,6 +910,45 @@ await step('Bar con l’AI: fattura che carica e aggiorna i costi, conta da foto
   if (errs.length) throw new Error(errs[0]);
   await ctx.close(); ok('Fattura letta: abbinamenti, costi con la differenza e i drink che cambiano, carico, bottiglie nuove; conta da foto con livelli; ricette aggiornate e nuove con le dosi proposte; costi saliti in evidenza');
 });
+await step('Bar v3: aperte da troppo, cordial della casa, gradazione, batch, cerca per ingrediente, analisi, prezzi, proponilo, scostamenti', async () => {
+  const { pg, errs, ctx } = await page('/bar/', { seed: 1 });
+  const DB = () => pg.evaluate(() => JSON.parse(sessionStorage.getItem('__mockdb')));
+  await pg.click('[data-f="vecchie"]'); await pg.waitForTimeout(300);
+  if (!/Vermouth del Professore/.test(await pg.textContent('.ca-list')) || !/aperta da 41 giorni/.test(await pg.textContent('#main'))) throw new Error('aperte da troppo');
+  await pg.click('[data-f="vecchie"]'); await pg.waitForTimeout(300);
+  await pg.click('.ba-v:has-text("Cordial") .ca-ci'); await pg.waitForTimeout(400);
+  if (!/Preparato da 6 giorni/.test(await pg.textContent('#sheet')) || !/resa 50 cl/.test(await pg.textContent('#sheet'))) throw new Error('cordial: ' + (await pg.textContent('#sheet')).slice(0, 300));
+  await pg.keyboard.press('Escape'); await pg.waitForTimeout(300);
+  await pg.click('.tabbar [data-t="drink"]'); await pg.waitForTimeout(400);
+  await pg.fill('#dQ', 'vermouth'); await pg.dispatchEvent('#dQ', 'input'); await pg.waitForTimeout(300);
+  const nd = await pg.$$eval('.ba-d', (l) => l.map((x) => x.querySelector('b').textContent).join('|'));
+  if (!/Negroni/.test(nd) || /Spritz/.test(nd)) throw new Error('cerca per ingrediente: ' + nd);
+  await pg.click('.ba-d:has-text("Negroni")'); await pg.waitForTimeout(400);
+  if (!/% vol/.test(await pg.textContent('#sheet .ba-abv'))) throw new Error('gradazione');
+  await pg.click('#dBa'); await pg.waitForTimeout(300);
+  if (!/per 10/.test(await pg.textContent('#sheet .sp-ticket')) || !/30 cl Campari/.test(await pg.textContent('#sheet .sp-ticket'))) throw new Error('batch: ' + await pg.textContent('#sheet .sp-ticket'));
+  await pg.click('#bN [data-v="l"]'); await pg.waitForTimeout(200);
+  if (!/un litro/.test(await pg.textContent('#sheet .sp-ticket'))) throw new Error('batch al litro');
+  await shot(pg, '40b-batch');
+  await pg.keyboard.press('Escape'); await pg.waitForTimeout(300);
+  await pg.fill('#dQ', ''); await pg.dispatchEvent('#dQ', 'input'); await pg.waitForTimeout(300);
+  await pg.click('.ba-d:has-text("Aperol Spritz")'); await pg.waitForTimeout(400); await pg.click('#dPr'); await pg.waitForTimeout(500);
+  if (!(await pg.evaluate(() => window.__SPDRINK))) throw new Error('proponilo');
+  await pg.keyboard.press('Escape'); await pg.waitForTimeout(300);
+  await pg.click('#dAn'); await pg.waitForTimeout(400);
+  if (!(await pg.$('#sheet .ba-q')) && !/Ancora nessuna vendita/.test(await pg.textContent('#sheet'))) throw new Error('analisi della drink list');
+  await shot(pg, '40c-analisi');
+  await pg.keyboard.press('Escape'); await pg.waitForTimeout(300);
+  await pg.click('#dPrz'); await pg.waitForTimeout(300); await pg.click('#pP [data-v="18"]'); await pg.waitForTimeout(300);
+  if (!(await pg.$('[data-sel]'))) throw new Error('prezzi da rivedere');
+  await pg.click('#pOk'); await pg.waitForTimeout(600);
+  if ((((await DB()).sala_moduli.find((m) => m.module_id === 'bar') || {}).settings || {}).costo_pct !== 18) throw new Error('costo % salvato');
+  await pg.click('.tabbar [data-t="movimenti"]'); await pg.waitForTimeout(400);
+  if (!/Scostamenti tra le conte/.test(await pg.textContent('#main'))) throw new Error('scostamenti');
+  if (errs.length) throw new Error(errs[0]);
+  await ctx.close(); ok('Aperte da troppo, cordial della casa, gradazione, batch per 10 e al litro, cerca per ingrediente, proponilo nel briefing, analisi, prezzi al costo %, scostamenti');
+});
+
 await step('Bar: il commis vede e versa, non cambia ricette e prezzi', async () => {
   const { pg, errs, ctx } = await page('/bar/', { seed: 1, role: 'commis' });
   if (await pg.$('#bAdd') || await pg.$('#ordB')) throw new Error('il commis può modificare');

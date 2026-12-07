@@ -901,3 +901,14 @@ html[data-tema=notte] .os-cn{color:#0E1118}
 }
 .br-orl{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;margin:8px 2px 0;font-size:.84rem;color:var(--ink2)}.br-orl svg{width:14px;height:14px;color:var(--smoke)}.br-orl b{color:var(--ink);font-weight:600}.br-orl i{font-style:normal;font-size:.72rem;color:var(--rasp)}
 .br-mx td:first-child{color:var(--ink);font-weight:500}
+
+/* ── Bar v3: gradazione, strumenti del drink, analisi, preparazioni ── */
+.ba-abv{margin:8px 0 10px;padding:8px 12px;border-radius:12px;background:rgba(var(--m-bar-rgb),.1);font-size:.86rem;color:var(--ink2)}.ba-abv b{color:var(--ink)}
+.ba-dtools{display:flex;flex-wrap:wrap;gap:6px;margin:12px 0 0}.ba-dtools .btn{gap:5px}.ba-dtools svg{width:15px;height:15px}
+.ba-q{margin:0 0 10px;padding:12px 14px;border-radius:16px;border:1px solid var(--hair2,var(--rim));background:var(--card)}
+.ba-q h4{display:flex;align-items:baseline;gap:8px;margin:0;font:500 1.1rem var(--serif)}.ba-q h4 small{font:600 .72rem var(--sans);color:var(--smoke)}
+.ba-q>p{margin:2px 0 8px;font-size:.8rem;color:var(--ink2)}
+.ba-q>div{display:flex;justify-content:space-between;gap:10px;padding:6px 0;border-top:1px solid var(--hair,var(--rim));font-size:.88rem}.ba-q>div span{color:var(--smoke);font-size:.78rem;text-align:right}
+.ba-q.q-stelle{border-color:rgba(var(--ok-rgb),.5)}.ba-q.q-stelle h4{color:var(--ok)}
+.ba-q.q-cavalli h4{color:var(--oro)}.ba-q.q-rebus h4{color:var(--m-pren)}.ba-q.q-cani{border-color:rgba(var(--rasp-rgb),.4)}.ba-q.q-cani h4{color:var(--rasp)}
+.ba-rr{display:flex;gap:6px;margin-bottom:6px}.ba-rr select{flex:1.4;min-width:0}.ba-rr input{flex:1;min-width:0;height:40px}.ba-rr input[data-k="cl"],.ba-rr input[data-k="costo"]{flex:0 0 64px}

@@ -16,7 +16,13 @@
   if (K.dead) return;
   var S = K.S, esc = K.esc, IC = K.IC, q = K.q, qa = K.qa;
   S.giorno = K.day(); S.serv = K.serviceNow(); S.mom = new Date().getHours() >= 22 || new Date().getHours() < 5 ? 'chiusura' : 'apertura'; S.d = {};
-  function load() { return K.rpc('br_oggi', { p_owner: S.ws, p_giorno: S.giorno, p_servizio: S.serv }).then(function (d) { S.d = d || {}; }); }
+  function load() {
+    return K.rpc('br_oggi', { p_owner: S.ws, p_giorno: S.giorno, p_servizio: S.serv }).then(function (d) {
+      S.d = d || {};
+      // v3: i drink proposti dal Bar, con quanti ne sono usciti
+      if (K.modOn('bar')) return K.rpc('br_drink_oggi', { p_owner: S.ws, p_giorno: S.giorno, p_servizio: S.serv }).then(function (x) { S.d.drinkP = x || []; }).catch(function () { S.d.drinkP = []; });
+    });
+  }
   function persona(uid) { return (S.d.persone || []).filter(function (p) { return p.user_id === uid; })[0]; }
   function nome(uid) { var p = persona(uid); return p ? String(p.name).split(' ')[0] : (uid === S.uid ? S.myName : '—'); }
 
@@ -208,9 +214,9 @@
   function venduti(id, vino) { return (S.d.venduti || []).reduce(function (a, x) { return a + ((vino ? x.vino_id === id : x.carta_id === id) ? +x.qta : 0); }, 0); }
   function spingiHTML(b) {
     if (!b) return '';
-    var pi = (b.piatti || []).filter(function (x) { return x.carta_id; }), vv = (S.d.vini || []).filter(function (v) { return (b.vini || []).indexOf(v.id) > -1; });
-    if (!pi.length && !vv.length) return '';
-    var it = pi.map(function (x) { return { n: x.nome, k: venduti(x.carta_id), ic: IX.dish }; }).concat(vv.map(function (v) { return { n: v.nome + (v.annata ? ' ' + v.annata : ''), k: venduti(v.id, true), ic: IX.wine }; }));
+    var pi = (b.piatti || []).filter(function (x) { return x.carta_id; }), vv = (S.d.vini || []).filter(function (v) { return (b.vini || []).indexOf(v.id) > -1; }), dp = S.d.drinkP || [];
+    if (!pi.length && !vv.length && !dp.length) return '';
+    var it = pi.map(function (x) { return { n: x.nome, k: venduti(x.carta_id), ic: IX.dish }; }).concat(vv.map(function (v) { return { n: v.nome + (v.annata ? ' ' + v.annata : ''), k: venduti(v.id, true), ic: IX.wine }; })).concat(dp.map(function (x) { return { n: x.nome, k: +x.venduti || 0, ic: IC.glass || IX.wine }; }));
     return '<section class="br-sp"><h3 class="h3">Da spingere' + (S.giorno === K.day() ? ' adesso' : '') + '<small>' + it.reduce(function (a, x) { return a + x.k; }, 0) + ' usciti</small></h3><div class="br-spl">' +
       it.map(function (x) { return '<div class="br-spi' + (x.k ? ' on' : '') + '">' + x.ic + '<span>' + esc(x.n) + '</span><b>' + x.k + '</b></div>'; }).join('') + '</div></section>';
   }

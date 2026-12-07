@@ -46,52 +46,43 @@ async function page(path, opt = {}) {
 const shot = async (pg, name, full) => { if (SHOTS) await pg.screenshot({ path: join(SHOTS, name + '.png'), fullPage: !!full }); };
 async function step(name, fn) { try { await fn(); } catch (e) { ko(name + ': ' + String(e.message || e).split('\n').slice(0, process.env.LUNGO ? 12 : 1).join(' ')); } }
 
-await step('Briefing v3: diario di ieri, da spingere, settimana, allergeni, riunione, diario, orari, modelli, voci per giorno, riordino', async () => {
-  const { pg, errs, ctx } = await page('/briefing/', { seed: 1 });
+await step('Bar v3: aperte da troppo, cordial della casa, gradazione, batch, cerca per ingrediente, analisi, prezzi, proponilo, scostamenti', async () => {
+  const { pg, errs, ctx } = await page('/bar/', { seed: 1 });
   const DB = () => pg.evaluate(() => JSON.parse(sessionStorage.getItem('__mockdb')));
-  await pg.evaluate(() => {
-    const d = JSON.parse(sessionStorage.getItem('__mockdb')), o = { 'Laura Conti': '20:00:00', 'Mr. & Mrs. Taylor': '20:30:00', 'Greco': '21:00:00' };
-    d.pr_prenotazioni.forEach((p) => { if (o[p.nome] && p.stato === 'confermata') p.ora = o[p.nome]; });
-    const fal = d.ca_vini.find((v) => v.nome === 'Falanghina'), oggi = new Date(), k = oggi.getFullYear() + '-' + String(oggi.getMonth() + 1).padStart(2, '0') + '-' + String(oggi.getDate()).padStart(2, '0');
-    d.br_briefing = d.br_briefing.filter((b) => b.giorno !== k); d.br_briefing.push({ owner_id: 'u1', giorno: k, servizio: 'cena', obiettivo: 'Proporre il calice di Falanghina', vini: [fal.id], esauriti: [], letto_da: [], piatti: [], updated_by: 'u1', updated_at: new Date().toISOString() });
-    d.sv_righe.push({ id: 'rv1', owner_id: 'u1', seduta_id: d.sv_sedute[0].id, carta_id: 'k' + fal.id, nome: 'Calice · Falanghina', qta: 2, prezzo: 9, portata: 0, stato: 'servito' });
-    d.br_dotazione[0].minimo = d.br_dotazione[0].quantita + 10;
-    sessionStorage.setItem('__mockdb', JSON.stringify(d));
-  });
-  await pg.reload(); await pg.waitForTimeout(1200);
-  if (await pg.$('#bS [data-v="cena"]:not(.on)')) { await pg.click('#bS [data-v="cena"]'); await pg.waitForTimeout(800); }
-  if (!/lavabicchieri/.test(await pg.textContent('.br-ieri'))) throw new Error('diario di ieri');
-  if (!/Falanghina/.test(await pg.textContent('.br-sp')) || (await pg.textContent('.br-spi b')).trim() !== '2') throw new Error('da spingere: ' + await pg.textContent('.br-sp'));
-  if (!/Studio Ferrara/.test(await pg.textContent('.br-wkl'))) throw new Error('settimana in vista');
-  await shot(pg, '31-briefing-v3', true);
-  await pg.click('#tAll'); await pg.waitForTimeout(400);
-  if ((await pg.$$('.br-mx tbody tr')).length < 5 || !(await pg.$('.br-mx th.st'))) throw new Error('allergeni della carta');
-  await shot(pg, '32-allergeni');
+  await pg.click('[data-f="vecchie"]'); await pg.waitForTimeout(300);
+  if (!/Vermouth del Professore/.test(await pg.textContent('.ca-list')) || !/aperta da 41 giorni/.test(await pg.textContent('#main'))) throw new Error('aperte da troppo');
+  await pg.click('[data-f="vecchie"]'); await pg.waitForTimeout(300);
+  await pg.click('.ba-v:has-text("Cordial") .ca-ci'); await pg.waitForTimeout(400);
+  if (!/Preparato da 6 giorni/.test(await pg.textContent('#sheet')) || !/resa 50 cl/.test(await pg.textContent('#sheet'))) throw new Error('cordial: ' + (await pg.textContent('#sheet')).slice(0, 300));
   await pg.keyboard.press('Escape'); await pg.waitForTimeout(300);
-  await pg.click('#tRiu'); await pg.waitForTimeout(300);
-  if (!/coperti/.test(await pg.textContent('.br-riu'))) throw new Error('riunione');
-  await pg.click('.br-rn [data-r="1"]'); await pg.waitForTimeout(150);
-  if (!(await pg.$('.br-rs.al'))) throw new Error('riunione: allergie');
-  await shot(pg, '33-riunione');
-  await pg.click('.br-rx'); await pg.waitForTimeout(200);
-  if (await pg.$('.br-riu')) throw new Error('riunione non chiusa');
-  await pg.fill('#dTx', 'D3 ha chiesto il conto separato'); await pg.click('#dOk'); await pg.waitForTimeout(500);
-  if ((await DB()).br_diario.length !== 3) throw new Error('diario');
-  await pg.click('#orB'); await pg.waitForTimeout(300); await pg.fill('#sheet [data-oi]', '18:30'); await pg.click('#oOk'); await pg.waitForTimeout(700);
-  if (!/18:30/.test(await pg.textContent('.br-orl'))) throw new Error('orari nella squadra');
-  await pg.click('.tabbar [data-t="checklist"]'); await pg.waitForTimeout(400);
-  const n0 = (await DB()).br_check_voci.length;
-  await pg.click('#cMod'); await pg.waitForTimeout(300); await pg.click('[data-mo="2"]'); await pg.waitForTimeout(600);
-  if ((await DB()).br_check_voci.length <= n0) throw new Error('modello');
-  await pg.click('#cAdd'); await pg.waitForTimeout(300); await pg.fill('#vT', 'Lucidare il carrello dei formaggi');
-  const dw = (new Date().getDay() + 6) % 7 + 1, altro = dw === 7 ? 1 : dw + 1;
-  await pg.click('[data-gg="' + altro + '"]'); await pg.click('#vOk'); await pg.waitForTimeout(600);
-  if (/Lucidare il carrello/.test(await pg.textContent('#main')) || !/di altri giorni/.test(await pg.textContent('#main'))) throw new Error('voce di un altro giorno');
-  await pg.click('.tabbar [data-t="dotazione"]'); await pg.waitForTimeout(400);
-  await pg.click('#dRio'); await pg.waitForTimeout(300);
-  if (!/Riordino/.test(await pg.textContent('#sheet'))) throw new Error('riordino');
+  await pg.click('.tabbar [data-t="drink"]'); await pg.waitForTimeout(400);
+  await pg.fill('#dQ', 'vermouth'); await pg.dispatchEvent('#dQ', 'input'); await pg.waitForTimeout(300);
+  const nd = await pg.$$eval('.ba-d', (l) => l.map((x) => x.querySelector('b').textContent).join('|'));
+  if (!/Negroni/.test(nd) || /Spritz/.test(nd)) throw new Error('cerca per ingrediente: ' + nd);
+  await pg.click('.ba-d:has-text("Negroni")'); await pg.waitForTimeout(400);
+  if (!/% vol/.test(await pg.textContent('#sheet .ba-abv'))) throw new Error('gradazione');
+  await pg.click('#dBa'); await pg.waitForTimeout(300);
+  if (!/per 10/.test(await pg.textContent('#sheet .sp-ticket')) || !/30 cl Campari/.test(await pg.textContent('#sheet .sp-ticket'))) throw new Error('batch: ' + await pg.textContent('#sheet .sp-ticket'));
+  await pg.click('#bN [data-v="l"]'); await pg.waitForTimeout(200);
+  if (!/un litro/.test(await pg.textContent('#sheet .sp-ticket'))) throw new Error('batch al litro');
+  await shot(pg, '40b-batch');
+  await pg.keyboard.press('Escape'); await pg.waitForTimeout(300);
+  await pg.fill('#dQ', ''); await pg.dispatchEvent('#dQ', 'input'); await pg.waitForTimeout(300);
+  await pg.click('.ba-d:has-text("Aperol Spritz")'); await pg.waitForTimeout(400); await pg.click('#dPr'); await pg.waitForTimeout(500);
+  if (!(await pg.evaluate(() => window.__SPDRINK))) throw new Error('proponilo');
+  await pg.keyboard.press('Escape'); await pg.waitForTimeout(300);
+  await pg.click('#dAn'); await pg.waitForTimeout(400);
+  if (!(await pg.$('#sheet .ba-q')) && !/Ancora nessuna vendita/.test(await pg.textContent('#sheet'))) throw new Error('analisi della drink list');
+  await shot(pg, '40c-analisi');
+  await pg.keyboard.press('Escape'); await pg.waitForTimeout(300);
+  await pg.click('#dPrz'); await pg.waitForTimeout(300); await pg.click('#pP [data-v="18"]'); await pg.waitForTimeout(300);
+  if (!(await pg.$('[data-sel]'))) throw new Error('prezzi da rivedere');
+  await pg.click('#pOk'); await pg.waitForTimeout(600);
+  if ((((await DB()).sala_moduli.find((m) => m.module_id === 'bar') || {}).settings || {}).costo_pct !== 18) throw new Error('costo % salvato');
+  await pg.click('.tabbar [data-t="movimenti"]'); await pg.waitForTimeout(400);
+  if (!/Scostamenti tra le conte/.test(await pg.textContent('#main'))) throw new Error('scostamenti');
   if (errs.length) throw new Error(errs[0]);
-  await ctx.close(); ok('Diario di ieri, da spingere con i venduti, settimana in vista, allergeni della carta, riunione a schermo intero, diario, orari, modelli, voci per giorno, riordino');
+  await ctx.close(); ok('Aperte da troppo, cordial della casa, gradazione, batch per 10 e al litro, cerca per ingrediente, proponilo nel briefing, analisi, prezzi al costo %, scostamenti');
 });
 
 await browser.close();
