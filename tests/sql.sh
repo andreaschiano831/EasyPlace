@@ -109,6 +109,20 @@ r=$(as $CAPO capo@x.it "select aperta_il > now() - interval '1 minute' from publ
 as $CAPO capo@x.it "select public.ca_muovi(id,'rottura',0,2) from public.ca_vini where nome='Lacryma Christi Rosato' and owner_id='$CAPO'" >/dev/null
 r=$(as $CAPO capo@x.it "select calici_aperti||'/'||coalesce(aperta_il::text,'chiusa') from public.ca_vini where nome='Lacryma Christi Rosato' and owner_id='$CAPO'"); chk "bottiglia aperta svuotata: torna chiusa" "$r" "0/chiusa"
 r=$(as $COMMIS commis@x.it "select (x->>'b30')::numeric > 0 from jsonb_array_elements((public.ca_stato('$CAPO'))->'rotazione') x join public.ca_vini v on v.id = (x->>'vino_id')::uuid where v.nome='Lacryma Christi Rosato'"); chk "rotazione: uscite degli ultimi 30 giorni" "$r" "t"
+# ── cantina v3: storia dei costi, ordini in arrivo, briefing «da proporre» ──
+VF=$(as $CAPO capo@x.it "select id from public.ca_vini where owner_id='$CAPO' and nome like 'Furore%'")
+r=$(as $CAPO capo@x.it "select jsonb_array_length((public.ca_stato('$CAPO'))->'costi')||'/'||jsonb_array_length((public.ca_stato('$CAPO'))->'ordini')"); chk "demo: un costo salito e un ordine in arrivo" "$r" "1/1"
+r=$(asx $COMMIS commis@x.it "select public.ca_costo('$VF', 50, 'listino')" | grep -c "sommelier" || true); chk "commis: non cambia i costi" "$r" "1"
+r=$(as $CAPO capo@x.it "select (public.ca_costo('$VF', 50, 'Fattura 118')).costo"); chk "costo nuovo" "$r" "50.00"
+r=$(as $CAPO capo@x.it "select costo_prima||'>'||costo_dopo||' '||nota from public.ca_movimenti where vino_id='$VF' and tipo='costo' order by at desc limit 1"); chk "storia del costo con la nota" "$r" "48.00>50.00 Fattura 118"
+as $CAPO capo@x.it "update public.ca_vini set costo=52 where id='$VF'" >/dev/null
+r=$(as $CAPO capo@x.it "select count(*)||coalesce(max(nota),'-') from public.ca_movimenti where vino_id='$VF' and tipo='costo' and costo_dopo=52"); chk "anche il costo cambiato a mano resta" "$r" "1-"
+OR=$(as $CAPO capo@x.it "select id from public.ca_ordini where owner_id='$CAPO' and stato='inviato' limit 1")
+B1=$(as $CAPO capo@x.it "select bottiglie from public.ca_vini where id='$VF'")
+r=$(as $CAPO capo@x.it "select public.ca_ricevi('$OR', jsonb_build_array(jsonb_build_object('vino_id','$VF','qta',5,'costo',49)))"); chk "ordine arrivato: 5 bottiglie caricate" "$r" "5"
+r=$(as $CAPO capo@x.it "select (bottiglie-$B1)||'/'||costo from public.ca_vini where id='$VF'")"/"$(as $CAPO capo@x.it "select stato from public.ca_ordini where id='$OR'"); chk "cantina e ordine aggiornati" "$r" "5/49.00/ricevuto"
+r=$(asx $CAPO capo@x.it "select public.ca_ricevi('$OR', '[]')" | grep -c "già chiuso" || true); chk "un ordine si riceve una volta" "$r" "1"
+r=$(as $CAPO capo@x.it "select public.br_spingi('$CAPO', current_date + 5, 'cena', '$VF')||'/'||public.br_spingi('$CAPO', current_date + 5, 'cena', '$VF')"); chk "vino spinto nel briefing (una volta sola)" "$r" "1/1"
 # ── briefing: prenotazioni dentro, esauriti fuori dalla carta ──
 as $CAPO capo@x.it "select public.br_salva('$CAPO', current_date + 3, 'cena', '{\"piatti\":[{\"nome\":\"Crudo di ricciola\",\"prezzo\":26,\"portata\":1,\"allergeni\":[\"pesce\"]}]}'::jsonb)" >/dev/null
 r=$(as $CAPO capo@x.it "select categoria||'/'||prezzo||'/'||array_to_string(allergeni,',') from public.sv_carta where owner_id='$CAPO' and nome='Crudo di ricciola'"); chk "piatto del giorno nella carta del Servizio" "$r" "Fuori carta/26.00/pesce"

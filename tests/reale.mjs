@@ -218,6 +218,18 @@ await step('Rottura, carico con costo, inventario, lista e sincronizzazione', as
   await shot(A.pg, 'r05-cantina');
 });
 
+await step('Cantina v3: ordine in arrivo caricato col costo nuovo, prezzo per tornare al ricarico', async () => {
+  const f0 = (await db("select bottiglie, costo from ca_vini where owner_id=$1 and nome like 'Furore%'", [CAPO]))[0];
+  await A.pg.vai('/cantina/');
+  await A.pg.click('[data-ric]'); await A.pg.waitForTimeout(500);
+  await A.pg.fill('.ca-ri:has-text("Furore") [data-rc]', '50'); await A.pg.click('#oOk'); await A.pg.waitForTimeout(1500);
+  const f1 = (await db("select bottiglie, costo from ca_vini where owner_id=$1 and nome like 'Furore%'", [CAPO]))[0];
+  const o = (await db("select stato from ca_ordini where owner_id=$1 order by created_at limit 1", [CAPO]))[0];
+  if (f1.bottiglie - f0.bottiglie !== 6 || +f1.costo !== 50 || o.stato !== 'ricevuto') throw new Error('ordine: ' + JSON.stringify([f0, f1, o]));
+  const st = await db("select nota from ca_movimenti where owner_id=$1 and tipo='costo' and costo_dopo=50", [CAPO]);
+  if (!st.length || !/Ordine/.test(st[0].nota)) throw new Error('storia del costo: ' + JSON.stringify(st));
+});
+
 console.log('Briefing');
 await step('Briefing salvato, esaurito fuori carta, checklist e dotazione', async () => {
   await A.pg.vai('/briefing/');

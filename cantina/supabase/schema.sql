@@ -61,6 +61,34 @@ create index if not exists ca_mov_owner on public.ca_movimenti(owner_id, at desc
 create index if not exists ca_mov_riga on public.ca_movimenti(riga_id);
 create index if not exists ca_mov_by on public.ca_movimenti(by_user);
 
+-- v3: vitigno, finestra di beva, storia dei costi (movimento «costo»), ordini in arrivo
+alter table public.ca_vini add column if not exists vitigno text check (vitigno is null or length(vitigno) <= 120);
+alter table public.ca_vini add column if not exists bere_entro int check (bere_entro is null or bere_entro between 1900 and 2200);
+alter table public.ca_movimenti add column if not exists costo_prima numeric(10,2);
+alter table public.ca_movimenti add column if not exists costo_dopo numeric(10,2);
+alter table public.ca_movimenti drop constraint if exists ca_movimenti_tipo_check;
+alter table public.ca_movimenti add constraint ca_movimenti_tipo_check check (tipo in ('carico','vendita','calice','rottura','omaggio','inventario','costo'));
+create table if not exists public.ca_ordini (
+  id          uuid primary key default gen_random_uuid(),
+  owner_id    uuid not null references auth.users(id) on delete cascade,
+  fornitore   text,
+  righe       jsonb not null default '[]'::jsonb check (jsonb_typeof(righe) = 'array'),   -- [{vino_id, nome, qta}]
+  stato       text not null default 'inviato' check (stato in ('inviato','ricevuto','annullato')),
+  nota        text,
+  created_at  timestamptz not null default now(),
+  created_by  uuid default auth.uid(),
+  ricevuto_il timestamptz,
+  demo        boolean not null default false
+);
+create index if not exists ca_ordini_owner on public.ca_ordini(owner_id, stato, created_at desc);
+create index if not exists ca_ordini_by on public.ca_ordini(created_by);
+alter table public.ca_ordini enable row level security;
+drop policy if exists o_sel on public.ca_ordini; drop policy if exists o_all on public.ca_ordini;
+create policy o_sel on public.ca_ordini for select to authenticated using ((owner_id = any ((select public.wl_sale(1))::uuid[])));
+create policy o_all on public.ca_ordini for all to authenticated using ((owner_id = any ((select public.wl_sale(3))::uuid[]))) with check ((owner_id = any ((select public.wl_sale(3))::uuid[])));
+revoke all on public.ca_ordini from anon;
+grant select, insert, update, delete on public.ca_ordini to authenticated;
+
 -- la carta del Servizio sa quale vino vende
 alter table public.sv_carta add column if not exists vino_id uuid references public.ca_vini(id) on delete cascade;
 alter table public.sv_carta add column if not exists calice boolean not null default false;
@@ -110,6 +138,48 @@ begin
 end $$;
 revoke all on function public.ca_muovi(uuid, text, int, int, text, uuid, boolean) from public;
 grant execute on function public.ca_muovi(uuid, text, int, int, text, uuid, boolean) to authenticated;
+
+-- v3: ogni cambio di costo resta nella storia (movimento «costo», con la nota: «fattura del…», «listino 2027»)
+create or replace function public.ca_costo_storia() returns trigger language plpgsql security definer set search_path = public as $$
+begin
+  if new.costo is distinct from old.costo and old.costo is not null and new.costo is not null then
+    insert into public.ca_movimenti(owner_id, vino_id, tipo, bottiglie, calici, nota, costo_prima, costo_dopo, by_user)
+    values (new.owner_id, new.id, 'costo', 0, 0, nullif(current_setting('ca.nota', true), ''), old.costo, new.costo, auth.uid());
+  end if;
+  return null;
+end $$;
+drop trigger if exists ca_costo_storia on public.ca_vini;
+create trigger ca_costo_storia after update of costo on public.ca_vini for each row execute function public.ca_costo_storia();
+create or replace function public.ca_costo(p_vino uuid, p_costo numeric, p_nota text default null)
+returns public.ca_vini language plpgsql security definer set search_path = public as $$
+declare v public.ca_vini;
+begin
+  select * into v from public.ca_vini where id = p_vino;
+  if v.id is null or not public.wl_can_edit(v.owner_id) then raise exception 'I costi li cambiano sommelier, maître e admin'; end if;
+  perform set_config('ca.nota', coalesce(left(trim(p_nota), 120), ''), true);
+  update public.ca_vini set costo = round(p_costo, 2) where id = v.id returning * into v;
+  perform set_config('ca.nota', '', true);
+  return v;
+end $$;
+-- l'ordine arrivato: si caricano le bottiglie davvero arrivate (e i costi nuovi, se ci sono) in un colpo
+create or replace function public.ca_ricevi(p_ordine uuid, p_righe jsonb)
+returns int language plpgsql security definer set search_path = public as $$
+declare o public.ca_ordini; e jsonb; n int := 0; v_q int; v_v uuid;
+begin
+  select * into o from public.ca_ordini where id = p_ordine for update;
+  if o.id is null or not public.wl_can_edit(o.owner_id) then raise exception 'Gli ordini li ricevono sommelier, maître e admin'; end if;
+  if o.stato <> 'inviato' then raise exception 'Ordine già chiuso'; end if;
+  for e in select * from jsonb_array_elements(coalesce(p_righe, '[]'::jsonb)) loop
+    v_v := nullif(e->>'vino_id', '')::uuid; v_q := coalesce(nullif(e->>'qta', '')::int, 0);
+    if v_v is null or not exists (select 1 from public.ca_vini where id = v_v and owner_id = o.owner_id) then continue; end if;
+    if nullif(e->>'costo', '') is not null then perform public.ca_costo(v_v, (e->>'costo')::numeric, 'Ordine ' || coalesce(o.fornitore, '')); end if;
+    if v_q > 0 then perform public.ca_muovi(v_v, 'carico', v_q, 0, 'Ordine ' || coalesce(o.fornitore, '') || ' arrivato'); n := n + v_q; end if;
+  end loop;
+  update public.ca_ordini set stato = 'ricevuto', ricevuto_il = now(), righe = coalesce(p_righe, righe) where id = o.id;
+  return n;
+end $$;
+revoke all on function public.ca_costo(uuid, numeric, text), public.ca_ricevi(uuid, jsonb) from public;
+grant execute on function public.ca_costo(uuid, numeric, text), public.ca_ricevi(uuid, jsonb) to authenticated;
 
 -- la carta dei vini entra nella carta del Servizio (e ne esce quando un vino non è più in carta)
 create or replace function public.ca_sync_carta(p_owner uuid)
@@ -182,7 +252,11 @@ returns jsonb language sql stable security invoker set search_path = public as $
         'b30', round(sum(case when m.at > now() - interval '30 days' then -m.bottiglie - m.calici::numeric / v.calici_bottiglia else 0 end), 1),
         'b90', round(sum(-m.bottiglie - m.calici::numeric / v.calici_bottiglia), 1), 'ultima', max(m.at)) x
       from public.ca_movimenti m join public.ca_vini v on v.id = m.vino_id
-      where m.owner_id = p_owner and m.tipo in ('vendita', 'calice') and m.at > now() - interval '90 days' group by m.vino_id) q), '[]'::jsonb)
+      where m.owner_id = p_owner and m.tipo in ('vendita', 'calice') and m.at > now() - interval '90 days' group by m.vino_id) q), '[]'::jsonb),
+    -- v3: i cambi di costo di un anno, gli ordini in arrivo e le impostazioni (ricarico che si vuole tenere)
+    'costi', coalesce((select jsonb_agg(m order by m.at desc) from (select id, vino_id, at, costo_prima, costo_dopo, nota from public.ca_movimenti where owner_id = p_owner and tipo = 'costo' and at > now() - interval '365 days' order by at desc limit 300) m), '[]'::jsonb),
+    'ordini', coalesce((select jsonb_agg(o order by o.created_at desc) from public.ca_ordini o where o.owner_id = p_owner and (o.stato = 'inviato' or o.created_at > now() - interval '30 days')), '[]'::jsonb),
+    'impostazioni', coalesce((select m.settings from public.sala_moduli m where m.owner_id = p_owner and m.module_id = 'cantina'), '{}'::jsonb)
   );
 $$;
 revoke all on function public.ca_stato(uuid) from public;
@@ -195,6 +269,7 @@ begin
   if not public.wl_is_admin(p_owner) then raise exception 'Solo maître e admin'; end if;
   delete from public.sv_carta where owner_id = p_owner and vino_id in (select id from public.ca_vini where owner_id = p_owner and demo);
   delete from public.ca_vini where owner_id = p_owner and demo;
+  delete from public.ca_ordini where owner_id = p_owner and demo;
   if p_togli then return 0; end if;
   -- i vini della carta demo del Servizio si sostituiscono con quelli della cantina
   delete from public.sv_carta where owner_id = p_owner and demo and categoria in ('Vini al calice','Vini in bottiglia');
@@ -209,6 +284,15 @@ begin
     (p_owner, 'Barolo Bricco Boschis', 'Cavallotto', 'Barolo DOCG', 'rosso', 'Piemonte', 2017, 2, 0, 3, 55, 150, null, true, false, 'Cella R3', true),
     (p_owner, 'Passito di Pantelleria Ben Ryé', 'Donnafugata', 'Passito di Pantelleria DOC', 'dolce', 'Sicilia', 2020, 5, 2, 3, 28, 75, 12, true, true, 'Frigo calici', true);
   update public.ca_vini set formato = '0,375 l', calici_bottiglia = 5 where owner_id = p_owner and demo and nome like 'Passito%';
+  -- v3: vitigni, finestra di beva, un costo salito, un ordine in arrivo
+  update public.ca_vini x set vitigno = d.vt, bere_entro = d.be from (values ('Franciacorta Satèn','Chardonnay',2027),('Falanghina','Falanghina',2026),('Fiano di Avellino','Fiano',2030),
+      ('Furore Bianco Fiorduva','Fenile, Ginestra, Ripoli',2029),('Lacryma Christi Rosato','Piedirosso, Aglianico',2025),('Aglianico','Aglianico',2028),('Taurasi Radici','Aglianico',2034),
+      ('Barolo Bricco Boschis','Nebbiolo',2037),('Passito di Pantelleria Ben Ryé','Zibibbo',2040)) d(n, vt, be) where x.owner_id = p_owner and x.demo and x.nome = d.n;
+  insert into public.ca_movimenti(owner_id, vino_id, at, tipo, nota, costo_prima, costo_dopo, demo)
+    select p_owner, id, now() - interval '20 days', 'costo', 'Listino Marisa Cuomo 2027', 44, 48, true from public.ca_vini where owner_id = p_owner and demo and nome = 'Furore Bianco Fiorduva';
+  insert into public.ca_ordini(owner_id, fornitore, righe, created_at, demo)
+    select p_owner, 'Enoteca della Costiera', jsonb_agg(jsonb_build_object('vino_id', id, 'nome', nome || coalesce(' ' || annata, ''), 'qta', case when nome like 'Furore%' then 6 else 12 end)), now() - interval '2 days', true
+      from public.ca_vini where owner_id = p_owner and demo and nome in ('Furore Bianco Fiorduva', 'Falanghina');
   insert into public.ca_movimenti(owner_id, vino_id, at, tipo, bottiglie, calici, valore, nota, demo)
     select p_owner, id, now() - (g || ' days')::interval, case when g % 3 = 0 then 'calice' else 'vendita' end, case when g % 3 = 0 then 0 else -1 end, case when g % 3 = 0 then -2 else 0 end, -costo, 'Servizio', true
     from public.ca_vini, generate_series(1, 6) g where owner_id = p_owner and demo and tipologia in ('bianco','rosso');
@@ -221,7 +305,7 @@ grant execute on function public.ca_demo(uuid, boolean) to authenticated;
 
 do $$ declare t text; begin
   if exists (select 1 from pg_publication where pubname = 'supabase_realtime') then
-    foreach t in array array['ca_vini','ca_movimenti'] loop
+    foreach t in array array['ca_vini','ca_movimenti','ca_ordini'] loop
       if not exists (select 1 from pg_publication_tables where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = t) then
         execute format('alter publication supabase_realtime add table public.%I', t);
       end if;
@@ -229,6 +313,6 @@ do $$ declare t text; begin
   end if;
 end $$;
 
-insert into public.sala_schema(file, versione) values ('cantina', 2) on conflict (file) do update set versione = excluded.versione, at = now();
+insert into public.sala_schema(file, versione) values ('cantina', 3) on conflict (file) do update set versione = excluded.versione, at = now();
 notify pgrst, 'reload schema';
 -- ═══ Fine: se vedi questa riga hai copiato tutto ═══

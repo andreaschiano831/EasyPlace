@@ -614,6 +614,53 @@ await step('Cantina v2: aperte e stanche, da riordinare, finisce presto, ordinam
 });
 
 console.log('Briefing');
+await step('Cantina v3: in arrivo, costi saliti, da bere, vitigno, storia del costo, nuova annata, ordine ricevuto, prezzi, proponila, analisi, carta con opzioni', async () => {
+  const { pg, errs, ctx } = await page('/cantina/', { seed: 1 });
+  const DB = () => pg.evaluate(() => JSON.parse(sessionStorage.getItem('__mockdb')));
+  await pg.evaluate(() => { const d = JSON.parse(sessionStorage.getItem('__mockdb')); const a = d.ca_vini.find((v) => v.nome === 'Aglianico'); a.aperta_il = new Date(Date.now() - 6 * 864e5).toISOString(); sessionStorage.setItem('__mockdb', JSON.stringify(d)); });
+  await pg.reload(); await pg.waitForTimeout(1200);
+  if (!/Enoteca della Costiera/.test(await pg.textContent('.ca-arr'))) throw new Error('in arrivo');
+  if (!/Fiorduva/.test(await pg.textContent('.ca-cs'))) throw new Error('costi saliti');
+  await shot(pg, '29-cantina-v3', true);
+  await pg.click('.ca-cs [data-prz]'); await pg.waitForTimeout(600);
+  if ((await DB()).ca_vini.find((v) => /Fiorduva/.test(v.nome)).prezzo !== 145) throw new Error('prezzo per tornare al ricarico');
+  await pg.click('[data-spi]'); await pg.waitForTimeout(500);
+  if (!(await pg.evaluate(() => window.__SPINGI))) throw new Error('proponila nel briefing');
+  await pg.click('.ca-f [data-f="bere"]'); await pg.waitForTimeout(300);
+  if (!/Falanghina/.test(await pg.textContent('.ca-list'))) throw new Error('da bere');
+  await pg.click('.ca-f [data-f="bere"]'); await pg.fill('#cQ', 'fenile'); await pg.dispatchEvent('#cQ', 'input'); await pg.waitForTimeout(300);
+  if (!/Fiorduva/.test(await pg.textContent('.ca-list'))) throw new Error('ricerca per vitigno');
+  await pg.click('.ca-v:has-text("Fiorduva")'); await pg.waitForTimeout(400);
+  const sh = await pg.textContent('#sheet');
+  if (!/Fenile/.test(sh) || !/€ 44 → € 48/.test(sh) || !/da bere entro il 2029/.test(sh)) throw new Error('scheda: ' + sh.slice(0, 400));
+  await pg.click('#vAnn'); await pg.waitForTimeout(400);
+  if (await pg.inputValue('#fA') !== '2023' || await pg.inputValue('#fVi') !== 'Fenile, Ginestra, Ripoli') throw new Error('nuova annata precompilata');
+  await pg.click('#fOk'); await pg.waitForTimeout(700);
+  if ((await DB()).ca_vini.filter((v) => /Fiorduva/.test(v.nome)).length !== 2) throw new Error('nuova annata non creata');
+  await pg.fill('#cQ', ''); await pg.dispatchEvent('#cQ', 'input'); await pg.waitForTimeout(300);
+  await pg.click('[data-ric]'); await pg.waitForTimeout(400);
+  await pg.fill('[data-rc="0"]', '50'); await pg.click('#oOk'); await pg.waitForTimeout(700);
+  let d = await DB(), f = d.ca_vini.find((v) => /Fiorduva/.test(v.nome) && v.annata === 2022);
+  if (f.bottiglie !== 10 || f.costo !== 50 || d.ca_ordini[0].stato !== 'ricevuto') throw new Error('ordine ricevuto: ' + f.bottiglie + '/' + f.costo + '/' + d.ca_ordini[0].stato);
+  await pg.click('#vPrz'); await pg.waitForTimeout(300); await pg.click('#rR [data-v="3.5"]'); await pg.waitForTimeout(300);
+  const n = await pg.$$eval('[data-sel]', (l) => l.length);
+  if (!n) throw new Error('prezzi da rivedere');
+  await pg.click('#rOk'); await pg.waitForTimeout(700);
+  d = await DB();
+  if (((d.sala_moduli.find((m) => m.module_id === 'cantina') || {}).settings || {}).ricarico !== 3.5) throw new Error('ricarico salvato');
+  await pg.click('.tabbar [data-t="movimenti"]'); await pg.waitForTimeout(400);
+  const an = await pg.textContent('.ca-an');
+  if (!/Margine generato/.test(an) || !/Capitale fermo/.test(an)) throw new Error('analisi: ' + an);
+  await shot(pg, '30-cantina-analisi', true);
+  await pg.click('.tabbar [data-t="carta"]'); await pg.waitForTimeout(400);
+  await pg.click('[data-opz="prezzi"]'); await pg.waitForTimeout(300);
+  if (!(await pg.$('.ca-carta.np'))) throw new Error('carta senza prezzi');
+  await pg.click('[data-opz="calici"]'); await pg.waitForTimeout(300);
+  if (/Barolo/.test(await pg.textContent('.ca-carta'))) throw new Error('solo calici');
+  if (errs.length) throw new Error(errs[0]);
+  await ctx.close(); ok('In arrivo, costi saliti col prezzo giusto, da bere, vitigno, storia del costo, nuova annata, ordine caricato col costo nuovo, prezzi rivisti, proposta nel briefing, analisi, carta con opzioni');
+});
+
 await step('Briefing con le prenotazioni, esauriti tolti dalla carta, checklist, dotazione', async () => {
   const { pg, errs, ctx } = await page('/briefing/', { seed: 1 });
   const t = await pg.textContent('#main');

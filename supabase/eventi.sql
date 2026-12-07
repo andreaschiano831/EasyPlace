@@ -122,6 +122,7 @@ do $$ begin
   create or replace function public.ev_briefing() returns trigger language plpgsql security definer set search_path = public as $b$
   begin
     if new.demo and tg_op = 'INSERT' then return new; end if;   -- i dati demo appena caricati non fanno rumore; quello che ci fai dopo sì
+    if coalesce(current_setting('br.zitto', true), '') = '1' then return new; end if;   -- un vino aggiunto dalla Cantina non è un briefing pubblicato
     if tg_op = 'UPDATE' and new.updated_at = old.updated_at then return new; end if;   -- solo «letto»
     perform public.sala_evento(new.owner_id, 'briefing', 'briefing', 'avviso', 'Briefing ' || case when new.servizio = 'pranzo' then 'del pranzo' else 'della cena' end || ' pubblicato',
       case when array_length(new.esauriti, 1) > 0 then array_length(new.esauriti, 1) || ' esauriti tolti dalla carta' else coalesce(left(new.obiettivo, 120), 'Leggilo prima del servizio') end, null, null, jsonb_build_object('giorno', new.giorno, 'servizio', new.servizio));

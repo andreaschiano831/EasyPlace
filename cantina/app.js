@@ -23,8 +23,21 @@
     up: I2('<path d="M4 17l6-6 4 4 6-7"/><path d="M14 8h6v6"/>'), wa: I2('<path d="M4 20l1.3-3.9A8 8 0 1 1 8 19z"/>') };
   var TIPI = [['bollicine', 'Bollicine'], ['bianco', 'Bianchi'], ['rosato', 'Rosati'], ['rosso', 'Rossi'], ['dolce', 'Dolci'], ['altro', 'Altro']];
   var TCOL = { bollicine: '#C9B458', bianco: '#D8C46A', rosato: '#E39A9A', rosso: '#8B1E2F', dolce: '#C98A2B', altro: '#7C8A78' };
-  var MOV = { carico: 'Carico', vendita: 'Vendita', calice: 'Calici', rottura: 'Rottura', omaggio: 'Omaggio', inventario: 'Inventario' };
-  function load() { return K.rpc('ca_stato', { p_owner: S.ws }).then(function (d) { S.vini = d.vini || []; S.mov = d.movimenti || []; S.rot = {}; (d.rotazione || []).forEach(function (r) { S.rot[r.vino_id] = r; }); }); }
+  var MOV = { carico: 'Carico', vendita: 'Vendita', calice: 'Calici', rottura: 'Rottura', omaggio: 'Omaggio', inventario: 'Inventario', costo: 'Costo' };
+  S.costi = []; S.ordini = []; S.imp = {};
+  function load() { return K.rpc('ca_stato', { p_owner: S.ws }).then(function (d) { S.vini = d.vini || []; S.mov = d.movimenti || []; S.rot = {}; (d.rotazione || []).forEach(function (r) { S.rot[r.vino_id] = r; }); S.costi = d.costi || []; S.ordini = d.ordini || []; S.imp = d.impostazioni || {}; }); }
+  /* ── v3: costi, ricarico che si vuole tenere, ordini in arrivo, finestra di beva ── */
+  var ANNO = new Date().getFullYear();
+  function obRic() { return +S.imp.ricarico || 3; }
+  function tondo(x) { return x < 30 ? Math.round(x) : x < 100 ? Math.round(x / 2) * 2 : Math.round(x / 5) * 5; }
+  // il prezzo che rispetta il ricarico scelto; il calice un po' sopra la bottiglia divisa (si paga il servizio e il rischio)
+  function consigliato(v) { if (!(+v.costo > 0)) return null; var b = tondo(v.costo * obRic()); return { b: b, c: Math.round(b / (v.calici_bottiglia || 6) * 1.2 * 2) / 2 }; }
+  function inArrivo(v) { return S.ordini.filter(function (o) { return o.stato === 'inviato'; }).reduce(function (a, o) { return a + (o.righe || []).reduce(function (b, r) { return b + (r.vino_id === v.id ? +r.qta || 0 : 0); }, 0); }, 0); }
+  function beva(v) { if (!v.bere_entro) return null; var d = +v.bere_entro - ANNO; return d < 0 ? 'oltre' : d <= 1 ? 'ora' : null; }
+  function costiSaliti() {
+    var ult = {}; S.costi.forEach(function (c) { if (!ult[c.vino_id]) ult[c.vino_id] = c; });
+    return Object.keys(ult).map(function (k) { return ult[k]; }).filter(function (c) { var v = vino(c.vino_id); return v && +c.costo_dopo > +c.costo_prima && Date.now() - new Date(c.at).getTime() < 90 * 864e5 && v.prezzo != null && ricarico(v) != null && ricarico(v) < obRic() - .05; });
+  }
   // rotazione: quante bottiglie al giorno escono (ultimi 30 giorni) e tra quanti giorni finisce
   function rot(v) { return S.rot[v.id] || { b30: 0, b90: 0, ultima: null }; }
   function giorniFine(v) { var r = +rot(v).b30; return r > 0 && v.bottiglie > 0 ? Math.round(v.bottiglie / (r / 30)) : null; }
@@ -35,11 +48,12 @@
   function margineCalice(v) { return v.al_calice && v.prezzo_calice != null && v.costo != null ? Math.round((v.prezzo_calice * v.calici_bottiglia - v.costo) * 100) / 100 : null; }
   function apertaDa(v) { return v.calici_aperti > 0 && v.aperta_il ? Math.floor((Date.now() - new Date(v.aperta_il).getTime()) / 864e5) : null; }
   function stanca(v) { var g = apertaDa(v); return g != null && g >= (TENUTA[v.tipologia] || 4); }
-  function daOrdinare(v) { var ob = v.obiettivo != null ? +v.obiettivo : v.minimo != null ? Math.max(+v.minimo * 2, +v.minimo + 6) : null; return ob != null && v.bottiglie < ob && (sotto(v) || (giorniFine(v) != null && giorniFine(v) <= 14)) ? ob - Math.max(0, v.bottiglie) : 0; }
+  function daOrdinare(v) { var ob = v.obiettivo != null ? +v.obiettivo : v.minimo != null ? Math.max(+v.minimo * 2, +v.minimo + 6) : null, ha = Math.max(0, v.bottiglie) + inArrivo(v); return ob != null && ha < ob && (sotto(v) || (giorniFine(v) != null && giorniFine(v) <= 14)) ? ob - ha : 0; }
   function vino(id) { return S.vini.filter(function (v) { return v.id === id; })[0]; }
   function sotto(v) { return v.minimo != null && v.bottiglie <= v.minimo; }
   function titolo(v) { return v.nome + (v.annata ? ' ' + v.annata : ''); }
   function sub(v) { return [v.produttore, v.denominazione, v.regione].filter(Boolean).join(' · '); }
+  function cercaIn(v) { return (titolo(v) + ' ' + sub(v) + ' ' + (v.vitigno || '') + ' ' + (v.posizione || '') + ' ' + (v.fornitore || '')).toLowerCase(); }
 
   /* ══════════════ CANTINA ══════════════ */
   function viewCantina(el) {
@@ -55,19 +69,30 @@
       var g = apertaDa(v), st = stanca(v);
       return '<div class="ca-apc' + (st ? ' stanca' : '') + '" style="--c:' + TCOL[v.tipologia] + '"><button type="button" class="ca-apn" data-v2="' + v.id + '"><b>' + esc(v.nome) + '</b><small>' + v.calici_aperti + (v.calici_aperti === 1 ? ' calice' : ' calici') + (g != null ? ' · ' + (g === 0 ? 'aperta oggi' : 'aperta da ' + g + (g === 1 ? ' giorno' : ' giorni')) : '') + '</small></button>' +
         '<span class="ca-apg" aria-hidden="true">' + Array.apply(null, Array(Math.min(v.calici_bottiglia, 12))).map(function (_, i) { return '<i' + (i < v.calici_aperti ? ' class="on"' : '') + '></i>'; }).join('') + '</span>' +
-        '<div class="ca-apb"><button type="button" class="btn sm" data-cal="' + v.id + '">' + IC.minus + '1 calice</button>' + (st ? '<button type="button" class="btn sm danger" data-svu="' + v.id + '">Svuota</button>' : '') + '</div></div>';
+        '<div class="ca-apb"><button type="button" class="btn sm" data-cal="' + v.id + '">' + IC.minus + '1 calice</button>' + (st && K.can('lead') && K.modOn('briefing') ? '<button type="button" class="btn sm" data-spi="' + v.id + '" title="Tra i vini da proporre nel briefing">Proponila</button>' : '') + (st ? '<button type="button" class="btn sm danger" data-svu="' + v.id + '">Svuota</button>' : '') + '</div></div>';
     }).join('') + '</div></section>';
+    // v3: ordini in arrivo e costi saliti
+    var arr = S.ordini.filter(function (o) { return o.stato === 'inviato'; });
+    if (arr.length && !n && !S.f) html += '<section class="ca-arr"><h3 class="h3">' + IX.truck + 'In arrivo<small>' + arr.length + '</small></h3>' + arr.map(function (o) {
+      var bt = (o.righe || []).reduce(function (a, r) { return a + (+r.qta || 0); }, 0), gg = Math.floor((Date.now() - new Date(o.created_at).getTime()) / 864e5);
+      return '<div class="pr-cr"><div><b>' + esc(o.fornitore || 'Fornitore') + '</b><small>' + bt + ' bottiglie · ' + (o.righe || []).map(function (r) { return r.qta + ' ' + esc(r.nome); }).join(', ') + ' · ordinato ' + (gg === 0 ? 'oggi' : gg === 1 ? 'ieri' : gg + ' giorni fa') + '</small></div>' + (can ? '<button class="btn sm pri" data-ric="' + o.id + '">Arrivato</button>' : '') + '</div>';
+    }).join('') + '</section>';
+    var cs = can ? costiSaliti() : [];
+    if (cs.length && !n && !S.f) html += '<section class="ca-cs"><h3 class="h3">' + IX.up + 'Costi saliti<small>' + cs.length + '</small></h3><p class="hint">Il ricarico è sceso sotto ×' + String(obRic()).replace('.', ',') + ': ecco il prezzo per tornarci.</p>' + cs.map(function (c) {
+      var v = vino(c.vino_id), cg = consigliato(v), pct = Math.round((c.costo_dopo / c.costo_prima - 1) * 100);
+      return '<div class="pr-cr"><div><b>' + esc(titolo(v)) + '</b><small>costo ' + K.eur(c.costo_prima) + ' → ' + K.eur(c.costo_dopo) + ' (+' + pct + '%) · in carta ' + K.eur(v.prezzo) + ', ×' + String(ricarico(v)).replace('.', ',') + (c.nota ? ' · ' + esc(c.nota) : '') + '</small></div><button class="btn sm" data-prz="' + v.id + '">' + K.eur(cg.b) + '</button></div>';
+    }).join('') + '</section>';
     // da riordinare: un tocco e l'ordine è pronto per ogni fornitore
     if (ord.length && !n && !S.f && can) html += '<button type="button" class="ca-ordb" id="ordB">' + IX.truck + '<span><b>' + ord.length + (ord.length === 1 ? ' vino da riordinare' : ' vini da riordinare') + '</b><small>' + ord.reduce(function (a, v) { return a + daOrdinare(v); }, 0) + ' bottiglie per tornare alla scorta ideale · ordine pronto per fornitore</small></span>' + IC.chev + '</button>';
-    html += '<div class="srch">' + IC.search + '<input id="cQ" placeholder="Cerca etichetta, produttore, regione" value="' + esc(S.q) + '" autocomplete="off"></div>' +
+    html += '<div class="srch">' + IC.search + '<input id="cQ" placeholder="Cerca etichetta, produttore, vitigno, regione" value="' + esc(S.q) + '" autocomplete="off"></div>' +
       '<div class="chips ca-f"><button type="button" class="chip' + (!S.f ? ' on' : '') + '" data-f="">Tutti</button>' + TIPI.map(function (t) { var c = S.vini.filter(function (v) { return v.tipologia === t[0]; }).length; return c ? '<button type="button" class="chip' + (S.f === t[0] ? ' on' : '') + '" data-f="' + t[0] + '">' + t[1] + '<em>' + c + '</em></button>' : ''; }).join('') +
-      [['sotto', 'Sotto scorta', sc.length], ['aperte', 'Aperte', ap.length], ['presto', 'Finisce presto', S.vini.filter(function (v) { var g = giorniFine(v); return g != null && g <= 14; }).length], ['fermi', 'Fermi', S.vini.filter(function (v) { return fermo(v) != null; }).length], ['margine', 'Ricarico basso', S.vini.filter(function (v) { var r = ricarico(v); return r != null && r < 2.5; }).length], ['prezzo', 'Senza prezzo', S.vini.filter(function (v) { return v.in_carta && v.prezzo == null; }).length]]
+      [['sotto', 'Sotto scorta', sc.length], ['aperte', 'Aperte', ap.length], ['presto', 'Finisce presto', S.vini.filter(function (v) { var g = giorniFine(v); return g != null && g <= 14; }).length], ['fermi', 'Fermi', S.vini.filter(function (v) { return fermo(v) != null; }).length], ['bere', 'Da bere', S.vini.filter(function (v) { return v.bottiglie > 0 && beva(v); }).length], ['margine', 'Ricarico basso', S.vini.filter(function (v) { var r = ricarico(v); return r != null && r < 2.5; }).length], ['prezzo', 'Senza prezzo', S.vini.filter(function (v) { return v.in_carta && v.prezzo == null; }).length]]
         .map(function (f) { return f[2] ? '<button type="button" class="chip' + (S.f === f[0] ? ' on' : '') + '" data-f="' + f[0] + '">' + f[1] + '<em>' + f[2] + '</em></button>' : ''; }).join('') + '</div>' +
-      '<div class="ca-tools">' + (can ? '<button class="btn pri" id="vAdd">' + IC.plus + 'Etichetta</button><button class="btn" id="vDoc">' + IX.camera + 'Carico da foto</button><button class="btn" id="vInvB">' + IX.count + 'Inventario</button>' : '') +
+      '<div class="ca-tools">' + (can ? '<button class="btn pri" id="vAdd">' + IC.plus + 'Etichetta</button><button class="btn" id="vDoc">' + IX.camera + 'Carico da foto</button><button class="btn" id="vInvB">' + IX.count + 'Inventario</button><button class="btn" id="vPrz">' + IC.euro + 'Prezzi</button>' : '') +
       '<label class="ca-sort">Ordina<select id="vOrd"><option value="tipo"' + (S.ord === 'tipo' ? ' selected' : '') + '>per tipologia</option><option value="giacenza"' + (S.ord === 'giacenza' ? ' selected' : '') + '>per giacenza</option><option value="rotazione"' + (S.ord === 'rotazione' ? ' selected' : '') + '>più venduti</option><option value="margine"' + (S.ord === 'margine' ? ' selected' : '') + '>margine</option><option value="posizione"' + (S.ord === 'posizione' ? ' selected' : '') + '>posizione</option></select></label></div>';
     var l = S.vini.filter(function (v) {
-      var ok = !S.f || v.tipologia === S.f || (S.f === 'sotto' && sotto(v)) || (S.f === 'calice' && v.al_calice) || (S.f === 'aperte' && v.calici_aperti > 0) || (S.f === 'presto' && giorniFine(v) != null && giorniFine(v) <= 14) || (S.f === 'fermi' && fermo(v) != null) || (S.f === 'margine' && ricarico(v) != null && ricarico(v) < 2.5) || (S.f === 'prezzo' && v.in_carta && v.prezzo == null);
-      return ok && (!n || (titolo(v) + ' ' + sub(v) + ' ' + (v.posizione || '') + ' ' + (v.fornitore || '')).toLowerCase().indexOf(n) > -1);
+      var ok = !S.f || v.tipologia === S.f || (S.f === 'sotto' && sotto(v)) || (S.f === 'calice' && v.al_calice) || (S.f === 'aperte' && v.calici_aperti > 0) || (S.f === 'presto' && giorniFine(v) != null && giorniFine(v) <= 14) || (S.f === 'fermi' && fermo(v) != null) || (S.f === 'bere' && v.bottiglie > 0 && !!beva(v)) || (S.f === 'margine' && ricarico(v) != null && ricarico(v) < 2.5) || (S.f === 'prezzo' && v.in_carta && v.prezzo == null);
+      return ok && (!n || cercaIn(v).indexOf(n) > -1);
     });
     if (S.ord === 'tipo') TIPI.forEach(function (t) {
       var g = l.filter(function (v) { return v.tipologia === t[0]; }); if (!g.length) return;
@@ -97,6 +122,10 @@
     if (K.$('vImp')) K.$('vImp').onclick = importSheet;
     if (K.$('vDoc')) K.$('vDoc').onclick = docCarico;
     if (K.$('vInvB')) K.$('vInvB').onclick = inventario;
+    if (K.$('vPrz')) K.$('vPrz').onclick = prezziSheet;
+    qa(el, '[data-ric]').forEach(function (b) { b.onclick = function () { riceviSheet(S.ordini.filter(function (o) { return o.id === b.dataset.ric; })[0]); }; });
+    qa(el, '[data-prz]').forEach(function (b) { b.onclick = function () { var v = vino(b.dataset.prz), cg = consigliato(v); K.patch('ca_vini', v.id, { prezzo: cg.b }).then(function () { K.toast(titolo(v) + ' a ' + K.eur(cg.b) + ' (×' + String(Math.round(cg.b / v.costo * 10) / 10).replace('.', ',') + ')'); return K.rpc('ca_sync_carta', { p_owner: S.ws }).catch(function () {}); }).then(K.reload).catch(K.fail); }; });
+    qa(el, '[data-spi]').forEach(function (b) { b.onclick = function () { var v = vino(b.dataset.spi), sv = K.serviceNow(); b.disabled = true; K.rpc('br_spingi', { p_owner: S.ws, p_giorno: K.day(), p_servizio: sv, p_vino: v.id }).then(function () { K.toast(v.nome + ' tra i vini da proporre ' + (sv === 'pranzo' ? 'a pranzo' : 'stasera')); }).catch(function (e) { b.disabled = false; K.fail(e); }); }; });
     if (K.$('ordB')) K.$('ordB').onclick = ordineSheet;
   }
   function card(v) {
@@ -105,7 +134,7 @@
       '<div class="ca-b"><svg viewBox="0 0 24 40" aria-hidden="true"><path d="M9 1h6v9l3 5v23H6V15l3-5z" fill="var(--c)" opacity=".9"/><rect x="7" y="22" width="10" height="9" rx="1" fill="var(--card)" opacity=".85"/></svg></div>' +
       '<div class="ca-ci"><b>' + esc(titolo(v)) + '</b><small>' + esc(sub(v) || v.formato) + '</small>' +
       '<div class="ca-tags">' + (v.prezzo != null ? '<span>' + K.eur(v.prezzo) + (ri ? ' · ×' + String(ri).replace('.', ',') : '') + '</span>' : (v.in_carta ? '<span class="warn">senza prezzo</span>' : '')) + (v.al_calice ? '<span class="cal">' + IC.glass.replace(/width="22" height="22"/, 'width="12" height="12"') + (v.prezzo_calice != null ? K.eur(v.prezzo_calice) : 'calice') + (v.calici_aperti ? ' · ' + v.calici_aperti + ' nel collo' : '') + '</span>' : '') +
-        (gf != null && gf <= 14 ? '<span class="warn">' + IX.hour + 'finisce in ~' + gf + (gf === 1 ? ' giorno' : ' giorni') + '</span>' : '') + (fe != null ? '<span class="still">ferma da ' + fe + ' giorni</span>' : '') + (v.posizione ? '<span>' + esc(v.posizione) + '</span>' : '') + '</div>' +
+        (gf != null && gf <= 14 ? '<span class="warn">' + IX.hour + 'finisce in ~' + gf + (gf === 1 ? ' giorno' : ' giorni') + '</span>' : '') + (fe != null ? '<span class="still">ferma da ' + fe + ' giorni</span>' : '') + (v.bottiglie > 0 && beva(v) ? '<span class="warn">' + (beva(v) === 'oltre' ? 'oltre la finestra (' + v.bere_entro + ')' : 'da bere entro il ' + v.bere_entro) + '</span>' : '') + (inArrivo(v) ? '<span class="cal">' + IX.truck + inArrivo(v) + ' in arrivo</span>' : '') + (v.posizione ? '<span>' + esc(v.posizione) + '</span>' : '') + '</div>' +
       (pct ? '<i class="ca-open" style="--p:' + pct + '%"></i>' : '') + '</div>' +
       '<div class="ca-q"><b>' + v.bottiglie + '</b><small>' + (sotto(v) ? 'min ' + v.minimo : 'bt') + '</small></div>' +
       '<div class="ca-act"><button type="button" data-out="' + v.id + '" aria-label="Una bottiglia in meno">' + IC.minus + '</button>' + (K.can('edit') ? '<button type="button" data-in="' + v.id + '" aria-label="Carica">' + IC.plus + '</button>' : '') + '</div></div>';
@@ -124,7 +153,7 @@
       }).join(''),
     function (sh) {
       l.forEach(function (v) { K.bindStepper(sh, 'oq' + v.id.slice(0, 8), function (x) { qt[v.id] = x; }); });
-      qa(sh, '[data-cp]').forEach(function (b) { b.onclick = function () { var t = testo(b.dataset.cp); if (navigator.share) navigator.share({ title: 'Ordine vini', text: t }).catch(function () {}); else if (navigator.clipboard) navigator.clipboard.writeText(t).then(function () { K.toast('Ordine copiato: incollalo nel messaggio al fornitore'); }); else prompt('Ordine', t); }; });
+      qa(sh, '[data-cp]').forEach(function (b) { b.onclick = function () { var t = testo(b.dataset.cp); segnaOrdine(b.dataset.cp, by[b.dataset.cp], qt); if (navigator.share) navigator.share({ title: 'Ordine vini', text: t }).catch(function () {}); else if (navigator.clipboard) navigator.clipboard.writeText(t).then(function () { K.toast('Ordine copiato: incollalo nel messaggio al fornitore'); }); else prompt('Ordine', t); }; });
     }, { tall: l.length > 4 });
   }
   // 5) inventario veloce: tutte le etichette per posizione, si salva solo quello che cambia
@@ -141,7 +170,10 @@
       function salva() {
         var ids = Object.keys(diff); this.disabled = true;
         ids.reduce(function (p, id) { return p.then(function () { return K.rpc('ca_muovi', { p_vino: id, p_tipo: 'inventario', p_bottiglie: diff[id], p_nota: 'Inventario' }); }); }, Promise.resolve())
-          .then(function () { K.closeSheet(); K.toast('Inventario salvato · ' + ids.length + (ids.length === 1 ? ' etichetta corretta' : ' etichette corrette')); return K.reload(); }).catch(K.fail);
+          .then(function () {
+            var bt = ids.reduce(function (a, id) { return a + diff[id] - vino(id).bottiglie; }, 0), eu = ids.reduce(function (a, id) { return a + (diff[id] - vino(id).bottiglie) * (+vino(id).costo || 0); }, 0);
+            K.closeSheet(); K.toast('Inventario salvato · scostamento ' + (bt > 0 ? '+' : '') + bt + ' bt' + (eu ? ' (' + (eu > 0 ? '+' : '−') + K.eur(Math.abs(Math.round(eu))) + ')' : '')); return K.reload();
+          }).catch(K.fail);
       }
       paint();
     }, { tall: true });
@@ -246,20 +278,22 @@
   function vinoSheet(v) {
     var mv = S.mov.filter(function (m) { return m.vino_id === v.id; }).slice(0, 12), can = K.can('edit'), r = rot(v), gf = giorniFine(v), fe = fermo(v), ri = ricarico(v), mg = margine(v), mc = margineCalice(v), ga = apertaDa(v);
     var serv = [v.temperatura ? IX.therm + esc(v.temperatura) : '', v.bicchiere ? IC.glass.replace(/width="22" height="22"/, 'width="16" height="16"') + esc(v.bicchiere) : '', v.decantare ? IX.hour + 'da decantare' : ''].filter(Boolean);
-    K.sheet('<small class="sp-k">' + esc((TIPI.filter(function (t) { return t[0] === v.tipologia; })[0] || [])[1] || '') + (v.posizione ? ' · ' + esc(v.posizione) : '') + '</small><h3 class="fd sp-h">' + esc(titolo(v)) + '</h3><p class="hint">' + esc(sub(v)) + ' · ' + esc(v.formato) + (v.fornitore ? ' · da ' + esc(v.fornitore) : '') + '</p>' +
-      '<div class="sp-facts"><span><b>' + v.bottiglie + '</b> bottiglie</span>' + (v.calici_aperti ? '<span><b>' + v.calici_aperti + '</b> calici aperti' + (ga != null ? ' da ' + ga + ' gg' : '') + '</span>' : '') + (v.costo != null ? '<span>costo <b>' + K.eur(v.costo) + '</b></span>' : '') + (v.prezzo != null ? '<span>carta <b>' + K.eur(v.prezzo) + '</b></span>' : '') + (v.al_calice && v.prezzo_calice != null ? '<span>calice <b>' + K.eur(v.prezzo_calice) + '</b></span>' : '') + '</div>' +
+    K.sheet('<small class="sp-k">' + esc((TIPI.filter(function (t) { return t[0] === v.tipologia; })[0] || [])[1] || '') + (v.posizione ? ' · ' + esc(v.posizione) : '') + '</small><h3 class="fd sp-h">' + esc(titolo(v)) + '</h3><p class="hint">' + esc(sub(v)) + (v.vitigno ? ' · ' + esc(v.vitigno) : '') + ' · ' + esc(v.formato) + (v.fornitore ? ' · da ' + esc(v.fornitore) : '') + (v.bere_entro ? ' · <b class="' + (beva(v) ? 'bad' : '') + '">da bere entro il ' + v.bere_entro + '</b>' : '') + '</p>' +
+      '<div class="sp-facts"><span><b>' + v.bottiglie + '</b> bottiglie</span>' + (v.calici_aperti ? '<span><b>' + v.calici_aperti + '</b> calici aperti' + (ga != null ? ' da ' + ga + ' gg' : '') + '</span>' : '') + (v.costo != null ? '<span>costo <b>' + K.eur(v.costo) + '</b></span>' : '') + (v.prezzo != null ? '<span>carta <b>' + K.eur(v.prezzo) + '</b></span>' : '') + (v.al_calice && v.prezzo_calice != null ? '<span>calice <b>' + K.eur(v.prezzo_calice) + '</b></span>' : '') + '</div>' + consHTML(v) + costiHTML(v) +
       // numeri del sommelier: ricarico, margine, rotazione
       '<div class="ca-num"><span><small>ricarico</small><b class="' + (ri != null && ri < 2.5 ? 'bad' : '') + '">' + (ri != null ? '×' + String(ri).replace('.', ',') : '—') + '</b></span><span><small>margine a bottiglia</small><b>' + (mg != null ? K.eur(mg) : '—') + '</b></span>' + (mc != null ? '<span><small>margine al calice (bottiglia)</small><b>' + K.eur(mc) + '</b></span>' : '') +
         '<span><small>uscite in 30 giorni</small><b>' + (Math.round((+r.b30 || 0) * 10) / 10) + ' bt</b></span><span><small>' + (fe != null ? 'ferma da' : 'finisce in') + '</small><b class="' + (fe != null || (gf != null && gf <= 14) ? 'bad' : '') + '">' + (fe != null ? fe + ' gg' : gf != null ? '~' + gf + ' gg' : '—') + '</b></span></div>' +
       (serv.length || v.racconto ? '<div class="ca-serv"><h4 class="h3">Come si serve</h4>' + (serv.length ? '<p class="ca-sv">' + serv.map(function (x) { return '<span>' + x + '</span>'; }).join('') + '</p>' : '') + (v.racconto ? '<p class="ca-rac">' + esc(v.racconto) + '</p>' : '') + '</div>' : '') +
       '<div class="sp-ft"><button class="btn" id="vOut">' + IC.minus + 'Esce</button>' + (can ? '<button class="btn pri" id="vIn">' + IC.plus + 'Carico</button>' : '') + '</div>' +
-      (can ? '<div class="sp-menu" style="margin-top:12px"><button type="button" id="vEd">' + IC.edit + '<span><b>Modifica l’etichetta</b><small>prezzi, calice, carta, fornitore, come si serve</small></span></button><button type="button" id="vInv">' + IC.list + '<span><b>Inventario</b><small>scrivi quante ce ne sono davvero</small></span></button></div>' : '') +
+      (can ? '<div class="sp-menu" style="margin-top:12px"><button type="button" id="vEd">' + IC.edit + '<span><b>Modifica l’etichetta</b><small>prezzi, calice, carta, fornitore, come si serve</small></span></button><button type="button" id="vInv">' + IC.list + '<span><b>Inventario</b><small>scrivi quante ce ne sono davvero</small></span></button><button type="button" id="vAnn">' + IC.plus + '<span><b>Nuova annata</b><small>' + (v.annata ? 'il ' + (+v.annata + 1) + ' ' : '') + 'eredita prezzi, servizio e racconto</small></span></button></div>' : '') +
       (mv.length ? '<h4 class="h3">Ultimi movimenti</h4><div class="panel sp-carta">' + mv.map(movRow).join('') + '</div>' : '') +
       (v.note ? '<p class="sp-note" style="margin-top:12px">' + esc(v.note) + '</p>' : ''),
     function (sh) {
       q(sh, '#vOut').onclick = function () { uscita(v); };
       if (q(sh, '#vIn')) q(sh, '#vIn').onclick = function () { carico(v); };
       if (q(sh, '#vEd')) q(sh, '#vEd').onclick = function () { formSheet(v); };
+      if (q(sh, '#vAnn')) q(sh, '#vAnn').onclick = function () { var c = Object.assign({}, v); ['id', 'created_at', 'aperta_il'].forEach(function (k) { delete c[k]; }); c.annata = v.annata ? +v.annata + 1 : null; c.calici_aperti = 0; c.bere_entro = v.bere_entro ? +v.bere_entro + 1 : null; formSheet(null, c, v); };
+      qa(sh, '[data-usa]').forEach(function (b) { b.onclick = function () { var cg = consigliato(v), body = b.dataset.usa === 'c' ? { prezzo_calice: cg.c } : { prezzo: cg.b }; K.patch('ca_vini', v.id, body).then(function () { Object.assign(v, body); K.closeSheet(); K.toast('Prezzo aggiornato'); return K.rpc('ca_sync_carta', { p_owner: S.ws }).catch(function () {}); }).then(K.reload).catch(K.fail); }; });
       if (q(sh, '#vInv')) q(sh, '#vInv').onclick = function () {
         K.sheet('<small class="sp-k">Inventario</small><h3 class="fd sp-h">' + esc(titolo(v)) + '</h3><div class="grid2"><label class="fld"><span>Bottiglie chiuse</span>' + K.stepper('iB', v.bottiglie, 0, 9999) + '</label><label class="fld"><span>Calici nella aperta</span>' + K.stepper('iC', v.calici_aperti, 0, v.calici_bottiglia) + '</label></div><button class="btn pri wide" id="iOk">Salva il conto</button>',
           function (s2) { K.bindStepper(s2, 'iB'); K.bindStepper(s2, 'iC'); q(s2, '#iOk').onclick = function () { muovi(v, 'inventario', K.stpVal(s2, 'iB'), K.stpVal(s2, 'iC'), 'Inventario', 'Inventario salvato'); }; });
@@ -267,16 +301,18 @@
     }, { tall: mv.length > 3 });
   }
   function movRow(m) {
+    if (m.tipo === 'costo') { var vv = vino(m.vino_id); return '<div class="sp-ci2 ca-m t-costo"><span class="sp-n"><b>Costo' + (S.tab === 'movimenti' && vv ? ' · ' + esc(titolo(vv)) : '') + '</b><small>' + esc(K.dayShort(K.day(new Date(m.at)))) + (m.nota ? ' · ' + esc(m.nota) : '') + '</small></span><span class="sp-p ' + (+m.costo_dopo > +m.costo_prima ? 'bad' : 'ok') + '">' + K.eur(m.costo_prima) + ' → ' + K.eur(m.costo_dopo) + '</span></div>'; }
     var v = vino(m.vino_id), d = m.bottiglie ? (m.bottiglie > 0 ? '+' : '') + m.bottiglie + ' bt' : '', c = m.calici ? (m.calici > 0 ? '+' : '') + m.calici + ' cal' : '';
     return '<div class="sp-ci2 ca-m t-' + m.tipo + '"><span class="sp-n"><b>' + MOV[m.tipo] + (S.tab === 'movimenti' && v ? ' · ' + esc(titolo(v)) : '') + '</b><small>' + esc(K.dayShort(K.day(new Date(m.at)))) + ' ' + K.hhmm(m.at) + (m.nota ? ' · ' + esc(m.nota) : '') + '</small></span><span class="sp-p">' + [d, c].filter(Boolean).join(' ') + '</span></div>';
   }
-  function formSheet(v) {
-    var d = v ? Object.assign({}, v) : { tipologia: S.f && S.f.length > 5 && S.f !== 'calice' ? S.f : 'rosso', formato: '0,75 l', calici_bottiglia: 6, in_carta: true, al_calice: false, bottiglie: 0 };
+  function formSheet(v, preset, vecchia) {
+    var d = v ? Object.assign({}, v) : preset ? Object.assign({}, preset) : { tipologia: S.f && S.f.length > 5 && S.f !== 'calice' ? S.f : 'rosso', formato: '0,75 l', calici_bottiglia: 6, in_carta: true, al_calice: false, bottiglie: 0 };
     function nf(k) { return d[k] != null ? String(d[k]).replace('.', ',') : ''; }
     K.sheet('<small class="sp-k">' + (v ? 'Etichetta' : 'Nuova etichetta') + '</small><h3 class="fd sp-h">' + (v ? esc(titolo(v)) : 'Un vino in più') + '</h3>' +
       K.fld('Nome del vino', '<input id="fN" maxlength="100" value="' + esc(d.nome || '') + '" placeholder="Es. Fiorduva">') +
       '<div class="grid2">' + K.fld('Produttore', '<input id="fP" maxlength="80" value="' + esc(d.produttore || '') + '">') + K.fld('Annata', '<input id="fA" inputmode="numeric" maxlength="4" value="' + esc(d.annata || '') + '" placeholder="s.a.">') + '</div>' +
       '<div class="grid2">' + K.fld('Denominazione', '<input id="fD" maxlength="80" value="' + esc(d.denominazione || '') + '" placeholder="DOC, DOCG…">') + K.fld('Regione', '<input id="fR" maxlength="40" value="' + esc(d.regione || '') + '">') + '</div>' +
+      '<div class="grid2">' + K.fld('Vitigno', '<input id="fVi" maxlength="120" value="' + esc(d.vitigno || '') + '" placeholder="Aglianico, Fiano…">') + K.fld('Da bere entro', '<input id="fBe" inputmode="numeric" maxlength="4" value="' + esc(d.bere_entro || '') + '" placeholder="anno">') + '</div>' +
       '<label class="fld"><span>Tipologia</span></label>' + K.seg('fT', d.tipologia, TIPI.slice(0, 5)) +
       '<div class="grid2">' + K.fld('Formato', '<input id="fF" maxlength="20" value="' + esc(d.formato) + '">') + K.fld('Posizione', '<input id="fPo" maxlength="40" value="' + esc(d.posizione || '') + '" placeholder="Cella B2, frigo calici…">') + '</div>' +
       (!v ? '<label class="fld"><span>Bottiglie in cantina adesso</span>' + K.stepper('fB', 6, 0, 9999) + '</label>' : '') +
@@ -298,16 +334,18 @@
         var body = { nome: q(sh, '#fN').value.trim(), produttore: q(sh, '#fP').value.trim() || null, annata: parseInt(q(sh, '#fA').value, 10) || null, denominazione: q(sh, '#fD').value.trim() || null, regione: q(sh, '#fR').value.trim() || null,
           tipologia: d.tipologia, formato: q(sh, '#fF').value.trim() || '0,75 l', posizione: q(sh, '#fPo').value.trim() || null, costo: K.num(q(sh, '#fC').value), prezzo: K.num(q(sh, '#fPr').value), minimo: parseInt(q(sh, '#fM').value, 10),
           in_carta: q(sh, '#fIc').checked, al_calice: q(sh, '#fAc').checked, prezzo_calice: K.num(q(sh, '#fPc').value), calici_bottiglia: parseInt(q(sh, '#fCb').value, 10) || 6, note: q(sh, '#fNo').value.trim() || null,
-          obiettivo: parseInt(q(sh, '#fOb').value, 10), fornitore: q(sh, '#fFo').value.trim() || null, temperatura: q(sh, '#fTe').value.trim() || null, bicchiere: q(sh, '#fBi').value.trim() || null, decantare: q(sh, '#fDe').checked, racconto: q(sh, '#fRa').value.trim() || null };
+          obiettivo: parseInt(q(sh, '#fOb').value, 10), vitigno: q(sh, '#fVi').value.trim() || null, bere_entro: parseInt(q(sh, '#fBe').value, 10) || null, fornitore: q(sh, '#fFo').value.trim() || null, temperatura: q(sh, '#fTe').value.trim() || null, bicchiere: q(sh, '#fBi').value.trim() || null, decantare: q(sh, '#fDe').checked, racconto: q(sh, '#fRa').value.trim() || null };
         if (isNaN(body.obiettivo)) body.obiettivo = null;
         if (isNaN(body.minimo)) body.minimo = null;
+        if (!('vitigno' in (v || S.vini[0] || {}))) { if (!body.vitigno) delete body.vitigno; if (!body.bere_entro) delete body.bere_entro; }
         if (!body.nome) { q(sh, '#fN').focus(); return; }
         this.disabled = true;
         var p;
         if (v) p = K.rawRest('ca_vini?id=eq.' + v.id, { method: 'PATCH', headers: { Prefer: 'return=minimal' }, body: body });
         else { body.id = K.uuid(); body.owner_id = S.ws; var b0 = K.stpVal(sh, 'fB'); p = K.rawRest('ca_vini', { method: 'POST', headers: { Prefer: 'return=minimal' }, body: body }).then(function () { if (b0 > 0) return K.rpc('ca_muovi', { p_vino: body.id, p_tipo: 'carico', p_bottiglie: b0, p_nota: 'Prima giacenza' }); }); }
         p.then(function () { return K.rpc('ca_sync_carta', { p_owner: S.ws }).catch(function () {}); })
-          .then(function () { K.closeSheet(); K.toast(v ? 'Etichetta salvata' : body.nome + ' in cantina'); return K.reload(); })
+          .then(function () { if (vecchia && vecchia.bottiglie <= 0 && !vecchia.calici_aperti) return K.patch('ca_vini', vecchia.id, { in_carta: false, al_calice: false }).then(function () { return K.rpc('ca_sync_carta', { p_owner: S.ws }).catch(function () {}); }); })
+          .then(function () { K.closeSheet(); K.toast(v ? 'Etichetta salvata' : vecchia ? 'Annata ' + (body.annata || '') + ' in cantina' + (vecchia.bottiglie <= 0 ? ', la vecchia esce dalla carta' : '; la vecchia resta finché non finisce') : body.nome + ' in cantina'); return K.reload(); })
           .catch(function (e) { K.fail(e); var b = q(sh, '#fOk'); if (b) b.disabled = false; });
       };
       if (q(sh, '#fDel')) q(sh, '#fDel').onclick = function () {
@@ -354,17 +392,18 @@
 
   /* ══════════════ CARTA DEI VINI ══════════════ */
   function viewCarta(el) {
-    var nasc = !!K.lsGet('ca_nascondi');
-    var l = S.vini.filter(function (v) { return (v.in_carta || v.al_calice) && (!nasc || v.bottiglie > 0 || v.calici_aperti > 0); });
+    var nasc = !!K.lsGet('ca_nascondi'), op = K.lsGet('ca_carta_opz') || {};
+    var l = S.vini.filter(function (v) { return (v.in_carta || v.al_calice) && (!nasc || v.bottiglie > 0 || v.calici_aperti > 0) && (!op.calici || v.al_calice); });
     var html = '<div class="ca-tools">' + (K.can('edit') ? '<button class="btn pri" id="sync">' + IC.sync + 'Aggiorna nel Servizio</button>' : '') + '<button class="btn" id="stampa">' + IC.print + 'Stampa</button><button class="btn" id="cShare">' + IC.share + 'Condividi</button></div>' +
       '<label class="sp-chk"><input type="checkbox" id="cNasc"' + (nasc ? ' checked' : '') + '> Nascondi i vini finiti</label>' +
+      '<div class="chips ca-opz">' + [['calici', 'Solo al calice'], ['prezzi', 'Senza prezzi'], ['vitigno', 'Con il vitigno'], ['tipo', 'Per tipologia, non per regione']].map(function (x) { return '<button type="button" class="chip' + (op[x[0]] ? ' on' : '') + '" data-opz="' + x[0] + '">' + x[1] + '</button>'; }).join('') + '</div>' +
       '<p class="lead">Così la vede l’ospite. Le bottiglie finite spariscono dalla carta del Servizio da sole e tornano col carico.</p>';
     var cal = l.filter(function (v) { return v.al_calice && v.prezzo_calice != null; });
-    html += '<article class="ca-carta" id="carta"><header><small>' + esc(S.kname) + '</small><h2>Carta dei vini</h2></header>';
+    html += '<article class="ca-carta' + (op.prezzi ? ' np' : '') + '" id="carta"><header><small>' + esc(S.kname) + '</small><h2>Carta dei vini</h2></header>';
     if (cal.length) html += '<section><h3>Al calice</h3>' + cal.map(function (v) { return riga(v, v.prezzo_calice, v.bottiglie <= 0 && !v.calici_aperti); }).join('') + '</section>';
     TIPI.forEach(function (t) {
       var g = l.filter(function (v) { return v.in_carta && v.tipologia === t[0]; }); if (!g.length) return;
-      var reg = {}; g.forEach(function (v) { (reg[v.regione || 'Altre regioni'] = reg[v.regione || 'Altre regioni'] || []).push(v); });
+      var reg = {}; g.forEach(function (v) { var k = op.tipo ? '' : v.regione || 'Altre regioni'; (reg[k] = reg[k] || []).push(v); });
       html += '<section><h3>' + t[1] + '</h3>' + Object.keys(reg).sort().map(function (r) { return (Object.keys(reg).length > 1 ? '<h4>' + esc(r) + '</h4>' : '') + reg[r].map(function (v) { return riga(v, v.prezzo, v.bottiglie <= 0); }).join(''); }).join('') + '</section>';
     });
     html += '</article>';
@@ -372,16 +411,17 @@
     el.innerHTML = html;
     if (K.$('sync')) K.$('sync').onclick = function () { K.rpc('ca_sync_carta', { p_owner: S.ws }).then(function (n) { K.toast(n + ' voci aggiornate nella carta del Servizio'); }).catch(K.fail); };
     if (K.$('cNasc')) K.$('cNasc').onchange = function () { K.lsSet('ca_nascondi', this.checked); K.view(); };
+    qa(el, '[data-opz]').forEach(function (b) { b.onclick = function () { op[b.dataset.opz] = !op[b.dataset.opz]; K.lsSet('ca_carta_opz', op); K.view(); }; });
     if (K.$('cShare')) K.$('cShare').onclick = function () {
       var t = 'Carta dei vini · ' + S.kname + '\n', cal2 = l.filter(function (v) { return v.al_calice && v.prezzo_calice != null; });
-      if (cal2.length) t += '\nAL CALICE\n' + cal2.map(function (v) { return titolo(v) + (v.produttore ? ' — ' + v.produttore : '') + ' · ' + K.eur(v.prezzo_calice); }).join('\n') + '\n';
-      TIPI.forEach(function (tp) { var g = l.filter(function (v) { return v.in_carta && v.tipologia === tp[0]; }); if (g.length) t += '\n' + tp[1].toUpperCase() + '\n' + g.map(function (v) { return titolo(v) + (v.produttore ? ' — ' + v.produttore : '') + (v.prezzo != null ? ' · ' + K.eur(v.prezzo) : ''); }).join('\n') + '\n'; });
+      if (cal2.length) t += '\nAL CALICE\n' + cal2.map(function (v) { return titolo(v) + (v.produttore ? ' — ' + v.produttore : '') + (op.vitigno && v.vitigno ? ' (' + v.vitigno + ')' : '') + (op.prezzi ? '' : ' · ' + K.eur(v.prezzo_calice)); }).join('\n') + '\n';
+      TIPI.forEach(function (tp) { var g = l.filter(function (v) { return v.in_carta && v.tipologia === tp[0]; }); if (g.length) t += '\n' + tp[1].toUpperCase() + '\n' + g.map(function (v) { return titolo(v) + (v.produttore ? ' — ' + v.produttore : '') + (op.vitigno && v.vitigno ? ' (' + v.vitigno + ')' : '') + (v.prezzo != null && !op.prezzi ? ' · ' + K.eur(v.prezzo) : ''); }).join('\n') + '\n'; });
       if (navigator.share) navigator.share({ title: 'Carta dei vini', text: t }).catch(function () {}); else if (navigator.clipboard) navigator.clipboard.writeText(t).then(function () { K.toast('Carta copiata'); }); else prompt('Carta dei vini', t);
     };
     if (K.$('stampa')) K.$('stampa').onclick = function () { document.body.classList.add('ca-print'); window.print(); setTimeout(function () { document.body.classList.remove('ca-print'); }, 500); };
   }
   function riga(v, prezzo, finito) {
-    return '<div class="ca-r' + (finito ? ' fin' : '') + '"><div><b>' + esc(v.nome) + (v.annata ? ' <span>' + v.annata + '</span>' : '') + '</b><small>' + esc([v.produttore, v.denominazione].filter(Boolean).join(' · ')) + '</small></div><i></i><em>' + (prezzo != null ? K.eur(prezzo).replace('€ ', '') : '') + '</em></div>';
+    return '<div class="ca-r' + (finito ? ' fin' : '') + '"><div><b>' + esc(v.nome) + (v.annata ? ' <span>' + v.annata + '</span>' : '') + '</b><small>' + esc([v.produttore, v.denominazione, (K.lsGet('ca_carta_opz') || {}).vitigno ? v.vitigno : ''].filter(Boolean).join(' · ')) + '</small></div><i></i><em>' + (prezzo != null ? K.eur(prezzo).replace('€ ', '') : '') + '</em></div>';
   }
 
   /* ══════════════ MOVIMENTI ══════════════ */
@@ -393,15 +433,98 @@
     // i più venduti degli ultimi 30 giorni (calici compresi, in bottiglie)
     var top = S.vini.filter(function (v) { return +rot(v).b30 > 0; }).sort(function (a, b) { return rot(b).b30 - rot(a).b30; }).slice(0, 6), mx = top.length ? +rot(top[0]).b30 : 1;
     if (top.length) html += '<h3 class="h3">' + IX.up + 'I più venduti<small>30 giorni</small></h3><div class="panel ca-top">' + top.map(function (v) { var b = +rot(v).b30; return '<div class="ca-tr" style="--p:' + Math.round(b / mx * 100) + '%;--c:' + TCOL[v.tipologia] + '"><span><b>' + esc(titolo(v)) + '</b><small>' + (v.prezzo != null ? '~' + K.eur(Math.round(b * v.prezzo)) + ' in carta' : '') + '</small></span><em>' + String(Math.round(b * 10) / 10).replace('.', ',') + ' bt</em></div>'; }).join('') + '</div>';
+    html += analisiHTML();
     html += keys.map(function (k) { return '<h3 class="h3">' + esc(K.dayLong(k)) + '<small>' + gg[k].length + '</small></h3><div class="panel sp-carta">' + gg[k].map(movRow).join('') + '</div>'; }).join('') || K.empty(IC.list, 'Nessun movimento', 'Carichi, vendite dal Servizio, calici e rotture compaiono qui.');
     el.innerHTML = html;
   }
 
+  /* ── v3: analisi della cantina (Movimenti) ── */
+  function analisiHTML() {
+    var h = '', con = S.vini.filter(function (v) { return margine(v) != null && +rot(v).b30 > 0; });
+    var mg = con.reduce(function (a, v) { return a + margine(v) * rot(v).b30; }, 0);
+    var red = con.slice().sort(function (a, b) { return margine(b) * rot(b).b30 - margine(a) * rot(a).b30; }).slice(0, 5);
+    var fermi = S.vini.filter(function (v) { return v.bottiglie > 0 && !(+rot(v).b90 > 0) && +v.costo > 0; }).sort(function (a, b) { return b.bottiglie * b.costo - a.bottiglie * a.costo; });
+    var cap = fermi.reduce(function (a, v) { return a + v.bottiglie * v.costo; }, 0);
+    var inv = S.mov.filter(function (m) { return m.tipo === 'inventario'; }), conte = {};
+    inv.forEach(function (m) { var k = K.day(new Date(m.at)), v = vino(m.vino_id); var c = conte[k] = conte[k] || { bt: 0, eu: 0, l: [] }; var bt = m.bottiglie + (v ? m.calici / (v.calici_bottiglia || 6) : 0); c.bt += bt; c.eu += m.valore != null ? +m.valore : v ? bt * (+v.costo || 0) : 0; if (v) c.l.push({ v: v, bt: bt }); });
+    var spr = S.mov.filter(function (m) { return m.tipo === 'rottura' && m.calici < 0 && !m.bottiglie; }), sprC = spr.reduce(function (a, m) { return a - m.calici; }, 0), sprE = spr.reduce(function (a, m) { return a - (+m.valore || 0); }, 0);
+    if (!con.length && !fermi.length && !inv.length && !spr.length) return '';
+    h += '<h3 class="h3">' + IX.up + 'Analisi<small>30 giorni</small></h3><div class="ca-an">' +
+      '<div><small>Margine generato</small><b>' + K.eur(Math.round(mg)) + '</b><span>vendite × (prezzo − costo)</span></div>' +
+      '<div><small>Capitale fermo</small><b class="' + (cap > 0 ? 'bad' : '') + '">' + K.eur(Math.round(cap)) + '</b><span>' + fermi.length + (fermi.length === 1 ? ' vino mai venduto' : ' vini mai venduti') + ' in 90 giorni</span></div>' +
+      (spr.length ? '<div><small>Calici buttati</small><b class="bad">' + sprC + '</b><span>' + K.eur(Math.round(sprE)) + ' al costo, 60 giorni</span></div>' : '') + '</div>';
+    if (red.length) h += '<div class="panel sp-carta ca-red"><p class="ca-anh">Quelli che rendono di più</p>' + red.map(function (v) { return '<div class="sp-ci2"><span class="sp-n"><b>' + esc(titolo(v)) + '</b><small>' + (Math.round(rot(v).b30 * 10) / 10) + ' bt · ' + K.eur(margine(v)) + ' a bottiglia</small></span><span class="sp-p">' + K.eur(Math.round(margine(v) * rot(v).b30)) + '</span></div>'; }).join('') + '</div>';
+    if (fermi.length) h += '<div class="panel sp-carta ca-red"><p class="ca-anh">Fermi: da proporre o da non ricomprare</p>' + fermi.slice(0, 5).map(function (v) { return '<div class="sp-ci2"><span class="sp-n"><b>' + esc(titolo(v)) + '</b><small>' + v.bottiglie + ' bt' + (fermo(v) != null ? ' · ferma da ' + fermo(v) + ' giorni' : '') + '</small></span><span class="sp-p">' + K.eur(Math.round(v.bottiglie * v.costo)) + '</span></div>'; }).join('') + '</div>';
+    var ks = Object.keys(conte).sort().reverse();
+    if (ks.length) h += '<div class="panel sp-carta ca-red"><p class="ca-anh">Scostamenti d’inventario: quello che le conte hanno trovato in più o in meno</p>' + ks.slice(0, 4).map(function (k) {
+      var c = conte[k], bt = Math.round(c.bt * 10) / 10;
+      return '<div class="sp-ci2"><span class="sp-n"><b>Conta del ' + esc(K.dayShort(k)) + '</b><small>' + c.l.filter(function (x) { return Math.abs(x.bt) >= .1; }).map(function (x) { return esc(x.v.nome) + ' ' + (x.bt > 0 ? '+' : '') + (Math.round(x.bt * 10) / 10); }).join(' · ') + '</small></span><span class="sp-p ' + (bt < 0 ? 'bad' : '') + '">' + (bt > 0 ? '+' : '') + String(bt).replace('.', ',') + ' bt' + (c.eu ? '<small>' + (c.eu > 0 ? '+' : '−') + K.eur(Math.abs(Math.round(c.eu))) + '</small>' : '') + '</span></div>';
+    }).join('') + '</div>';
+    return h;
+  }
+  /* ── v3: prezzo consigliato e storia dei costi nella scheda ── */
+  function consHTML(v) {
+    var cg = consigliato(v); if (!cg || !K.can('edit')) return '';
+    var okB = v.prezzo != null && Math.abs(v.prezzo - cg.b) < 1, okC = !v.al_calice || (v.prezzo_calice != null && Math.abs(v.prezzo_calice - cg.c) < .5);
+    if (okB && okC) return '';
+    return '<div class="ca-cons">' + IC.euro + '<span>Al tuo ricarico (×' + String(obRic()).replace('.', ',') + '): <b>' + K.eur(cg.b) + '</b> la bottiglia' + (v.al_calice ? ', <b>' + K.eur(cg.c) + '</b> il calice' : '') + '</span>' +
+      (!okB ? '<button type="button" class="btn sm" data-usa="b">Usa ' + K.eur(cg.b) + '</button>' : '') + (!okC ? '<button type="button" class="btn sm" data-usa="c">Calice ' + K.eur(cg.c) + '</button>' : '') + '</div>';
+  }
+  function costiHTML(v) {
+    var l = S.costi.filter(function (c) { return c.vino_id === v.id; }); if (!l.length) return '';
+    return '<div class="ca-cst"><small>Storia del costo</small>' + l.slice(0, 5).map(function (c) { return '<span><b>' + K.eur(c.costo_prima) + ' → ' + K.eur(c.costo_dopo) + '</b> ' + esc(K.dayShort(K.day(new Date(c.at)))) + (c.nota ? ' · ' + esc(c.nota) : '') + '</span>'; }).join('') + '</div>';
+  }
+  // i prezzi da rivedere: chi è lontano dal ricarico scelto; si sistemano tutti insieme
+  function prezziSheet() {
+    var r = obRic(), can = K.can('admin');
+    function lista() { return S.vini.filter(function (v) { var cg = consigliato(v); return cg && v.in_carta && (v.prezzo == null || Math.abs(v.prezzo - cg.b) >= Math.max(2, cg.b * .06)); }); }
+    K.sheet('<small class="sp-k">Carta dei vini</small><h3 class="fd sp-h">Prezzi da rivedere</h3><p class="hint">Il ricarico che volete tenere (prezzo ÷ costo). Il prezzo consigliato è arrotondato; il calice sta un po’ sopra la bottiglia divisa.</p>' +
+      K.seg('rR', String(r), [['2.5', '×2,5'], ['3', '×3'], ['3.5', '×3,5'], ['4', '×4']]) + '<div id="rL"></div>', function (sh) {
+      var sel = {};
+      function paint() {
+        var l = lista(); sel = {}; l.forEach(function (v) { sel[v.id] = 1; });
+        q(sh, '#rL').innerHTML = l.length ? '<div class="panel sp-carta">' + l.map(function (v) { var cg = consigliato(v); return '<label class="sp-ci2 ca-rp"><input type="checkbox" data-sel="' + v.id + '" checked><span class="sp-n"><b>' + esc(titolo(v)) + '</b><small>costo ' + K.eur(v.costo) + ' · ora ' + (v.prezzo != null ? K.eur(v.prezzo) + ' (×' + String(ricarico(v)).replace('.', ',') + ')' : 'senza prezzo') + '</small></span><span class="sp-p">' + K.eur(cg.b) + '</span></label>'; }).join('') + '</div><button class="btn pri wide" id="rOk">Applica ai selezionati</button>' : '<p class="hint c">' + IC.check + ' Tutti i prezzi in carta sono in linea con ×' + String(obRic()).replace('.', ',') + '.</p>';
+        qa(sh, '[data-sel]').forEach(function (c) { c.onchange = function () { if (c.checked) sel[c.dataset.sel] = 1; else delete sel[c.dataset.sel]; }; });
+        if (q(sh, '#rOk')) q(sh, '#rOk').onclick = function () {
+          var ids = Object.keys(sel); if (!ids.length) return; this.disabled = true;
+          Promise.all(ids.map(function (id) { return K.patch('ca_vini', id, { prezzo: consigliato(vino(id)).b }); })).then(function () { return K.rpc('ca_sync_carta', { p_owner: S.ws }).catch(function () {}); })
+            .then(function () { K.closeSheet(); K.toast(ids.length + (ids.length === 1 ? ' prezzo aggiornato' : ' prezzi aggiornati') + ', anche nel Servizio'); return K.reload(); }).catch(K.fail);
+        };
+      }
+      K.bindSeg(sh, 'rR', function (x) {
+        S.imp = Object.assign({}, S.imp, { ricarico: +x }); paint();
+        if (can) K.rest('sala_moduli?on_conflict=owner_id,module_id', { method: 'POST', headers: { Prefer: 'resolution=merge-duplicates,return=minimal' }, body: { owner_id: S.ws, module_id: 'cantina', settings: S.imp, updated_at: new Date().toISOString() } }).catch(function () {});
+      });
+      paint();
+    }, { tall: true });
+  }
+  // l'ordine mandato al fornitore resta «in arrivo» finché non arriva (e non si propone di nuovo)
+  function segnaOrdine(f, l, qt) {
+    if (!K.can('edit')) return;
+    var o = { id: K.uuid(), owner_id: S.ws, fornitore: f === 'Fornitore da indicare' ? null : f, righe: l.filter(function (v) { return qt[v.id] > 0; }).map(function (v) { return { vino_id: v.id, nome: titolo(v), qta: qt[v.id] }; }), stato: 'inviato' };
+    if (!o.righe.length) return;
+    K.post('ca_ordini', o).then(function () { S.ordini.unshift(Object.assign({ created_at: new Date().toISOString() }, o)); K.view(); }).catch(function () {});
+  }
+  function riceviSheet(o) {
+    if (!o) return;
+    K.sheet('<small class="sp-k">Ordine · ' + esc(o.fornitore || 'Fornitore') + '</small><h3 class="fd sp-h">È arrivato</h3><p class="hint">Correggi le quantità arrivate davvero e, se è cambiato, il costo. Le bottiglie entrano in cantina con un tocco.</p>' +
+      (o.righe || []).map(function (r, i) { var v = vino(r.vino_id); return '<div class="ca-or ca-ri"><span><b>' + esc(r.nome) + '</b><small>ordinate ' + r.qta + (v && v.costo != null ? ' · costo ' + K.eur(v.costo) : '') + '</small></span><input class="ca-rc" data-rc="' + i + '" inputmode="decimal" placeholder="costo" aria-label="Costo nuovo">' + K.stepper('rq' + i, r.qta, 0, 999) + '</div>'; }).join('') +
+      '<div class="row sp-acts"><button class="btn" id="oNo">Annulla l’ordine</button><button class="btn pri" id="oOk">' + IC.check + 'Carica in cantina</button></div>', function (sh) {
+      (o.righe || []).forEach(function (r, i) { K.bindStepper(sh, 'rq' + i); });
+      q(sh, '#oOk').onclick = function () {
+        var righe = (o.righe || []).map(function (r, i) { var c = K.num(q(sh, '[data-rc="' + i + '"]').value); return Object.assign({}, r, { qta: K.stpVal(sh, 'rq' + i) }, c ? { costo: c } : {}); });
+        this.disabled = true;
+        K.rpc('ca_ricevi', { p_ordine: o.id, p_righe: righe }).then(function (n) { K.closeSheet(); K.toast(n + ' bottiglie caricate da ' + (o.fornitore || 'fornitore')); return K.reload(); }).catch(function (e) { K.fail(e); q(sh, '#oOk').disabled = false; });
+      };
+      q(sh, '#oNo').onclick = function () { if (!confirm('Annullare l’ordine a ' + (o.fornitore || 'fornitore') + '?')) return; K.patch('ca_ordini', o.id, { stato: 'annullato' }).then(function () { K.closeSheet(); K.toast('Ordine annullato'); return K.reload(); }).catch(K.fail); };
+    });
+  }
+
   K.badges = function () { K.badge('cantina', S.vini.filter(function (v) { return sotto(v) || stanca(v); }).length, true); };
   K.start({
-    load: load, realtime: ['ca_vini', 'ca_movimenti'],
-    snapshot: function () { return { vini: S.vini, mov: S.mov, rot: S.rot }; },
-    restore: function (c) { if (c) { S.vini = c.vini || []; S.mov = c.mov || []; S.rot = c.rot || {}; } },
+    load: load, realtime: ['ca_vini', 'ca_movimenti', 'ca_ordini'],
+    snapshot: function () { return { vini: S.vini, mov: S.mov, rot: S.rot, costi: S.costi, ordini: S.ordini, imp: S.imp }; },
+    restore: function (c) { if (c) { S.vini = c.vini || []; S.mov = c.mov || []; S.rot = c.rot || {}; S.costi = c.costi || []; S.ordini = c.ordini || []; S.imp = c.imp || {}; } },
     hasData: function () { return S.vini.length; },
     views: { cantina: viewCantina, carta: viewCarta, movimenti: viewMov }
   });

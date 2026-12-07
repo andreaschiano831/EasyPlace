@@ -30,7 +30,7 @@
     plus: I('<path d="M12 5v14M5 12h14"/>', 18), minus: I('<path d="M5 12h14"/>', 18), close: I('<path d="M6 6l12 12M18 6L6 18"/>', 18),
     sync: I('<path d="M20 11a8 8 0 0 0-14.6-4.4L4 8"/><path d="M4 4v4h4"/><path d="M4 13a8 8 0 0 0 14.6 4.4L20 16"/><path d="M20 20v-4h-4"/>', 20),
     check: I('<path d="M5 12.5l4.2 4.2L19 7"/>', 16), chev: I('<path d="M9 6l6 6-6 6"/>', 16), back: I('<path d="M15 6l-6 6 6 6"/>', 16),
-    edit: I('<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/>', 18), trash: I('<path d="M5 7h14M10 7V4.5h4V7M7 7l1 13h8l1-13"/>', 16),
+    edit: I('<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/>', 18), euro: I('<path d="M17 6.5A6.5 6.5 0 1 0 17 17.5"/><path d="M4 10.5h9M4 13.5h9"/>', 16), trash: I('<path d="M5 7h14M10 7V4.5h4V7M7 7l1 13h8l1-13"/>', 16),
     search: I('<circle cx="11" cy="11" r="6.5"/><path d="M16 16l4 4"/>', 18), user: I('<circle cx="12" cy="8.5" r="3.5"/><path d="M5 20a7 7 0 0 1 14 0"/>', 16),
     warn: I('<path d="M12 4l9 16H3z"/><path d="M12 10v4.5M12 17.5v.5"/>', 16), phone: I('<path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a1 1 0 0 1-1 1A16 16 0 0 1 4 5a1 1 0 0 1 1-1z"/>', 16),
     star: I('<path d="M12 3.5l2.6 5.3 5.9.9-4.2 4.1 1 5.8-5.3-2.8-5.3 2.8 1-5.8-4.2-4.1 5.9-.9z"/>', 16), cal: I('<rect x="3.5" y="5" width="17" height="15" rx="2"/><path d="M3.5 9.5h17M8 3v4M16 3v4"/>', 18),

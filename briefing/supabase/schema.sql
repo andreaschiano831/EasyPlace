@@ -288,6 +288,24 @@ do $$ declare t text; begin
   end if;
 end $$;
 
-insert into public.sala_schema(file, versione) values ('briefing', 2) on conflict (file) do update set versione = excluded.versione, at = now();
+-- v3: un vino da proporre aggiunto al briefing del servizio (dalla Cantina: la bottiglia aperta da finire)
+create or replace function public.br_spingi(p_owner uuid, p_giorno date, p_servizio text, p_vino uuid)
+returns int language plpgsql security definer set search_path = public as $$
+declare n int;
+begin
+  if not public.wl_can_lead(p_owner) then raise exception 'Il briefing lo scrivono chef de rang, sommelier, maître e admin'; end if;
+  if p_servizio not in ('pranzo','cena') then raise exception 'Servizio sconosciuto'; end if;
+  if not exists (select 1 from public.ca_vini where id = p_vino and owner_id = p_owner) then raise exception 'Vino non trovato'; end if;
+  perform set_config('br.zitto', '1', true);
+  insert into public.br_briefing(owner_id, giorno, servizio, vini, updated_by, updated_at) values (p_owner, p_giorno, p_servizio, array[p_vino], auth.uid(), now())
+  on conflict (owner_id, giorno, servizio) do update set vini = case when p_vino = any(br_briefing.vini) then br_briefing.vini else br_briefing.vini || p_vino end;
+  perform set_config('br.zitto', '', true);
+  select coalesce(array_length(vini, 1), 0) into n from public.br_briefing where owner_id = p_owner and giorno = p_giorno and servizio = p_servizio;
+  return n;
+end $$;
+revoke all on function public.br_spingi(uuid, date, text, uuid) from public;
+grant execute on function public.br_spingi(uuid, date, text, uuid) to authenticated;
+
+insert into public.sala_schema(file, versione) values ('briefing', 3) on conflict (file) do update set versione = excluded.versione, at = now();
 notify pgrst, 'reload schema';
 -- ═══ Fine: se vedi questa riga hai copiato tutto ═══

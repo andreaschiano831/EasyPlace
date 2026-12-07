@@ -837,3 +837,20 @@ html[data-tema=notte] .os-cn{color:#0E1118}
 }
 .pr-acts .btn.icb{flex:none;width:46px;padding:0;font-size:1.1rem}
 .pr-tlh .seg{min-width:190px}
+
+/* ── Cantina v3: in arrivo, costi saliti, prezzo consigliato, analisi, carta con opzioni ── */
+.ca-arr,.ca-cs{margin:6px 0 12px}.ca-arr .h3 svg,.ca-cs .h3 svg{width:15px;height:15px;margin-right:6px}.ca-arr .h3::before,.ca-cs .h3::before{display:none}
+.ca-arr .pr-cr,.ca-cs .pr-cr{margin-bottom:6px}.ca-cs .pr-cr{background:rgba(var(--rasp-rgb),.06)}.ca-cs .hint{margin:0 2px 8px}
+.ca-cons{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:10px 12px;margin:4px 0 10px;border-radius:14px;background:rgba(var(--oro-rgb),.1);font-size:.86rem}
+.ca-cons>span{flex:1 1 200px}.ca-cons svg{flex:none;color:var(--oro)}
+.ca-cst{display:flex;flex-direction:column;gap:2px;padding:8px 12px;margin:0 0 10px;border-left:2px solid var(--hair2,var(--rim));font-size:.8rem;color:var(--ink2)}
+.ca-cst small{font-size:.68rem;color:var(--smoke);text-transform:uppercase;letter-spacing:.08em}.ca-cst b{color:var(--ink);font-weight:600}
+.ca-an{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:8px;margin:0 0 10px}
+.ca-an>div{display:flex;flex-direction:column;padding:10px 12px;border-radius:14px;background:var(--card);border:1px solid var(--hair2,var(--rim))}
+.ca-an small{font-size:.7rem;color:var(--smoke)}.ca-an b{font:500 1.35rem/1.2 var(--serif);font-feature-settings:"lnum" 1}.ca-an b.bad{color:var(--rasp)}.ca-an span{font-size:.72rem;color:var(--ink2)}
+.ca-red{margin-bottom:10px}.ca-anh{margin:0;padding:10px 14px 4px;font-size:.74rem;color:var(--smoke);font-weight:600}
+.ca-red .sp-p small{display:block;font-size:.7rem;color:var(--smoke);text-align:right}.ca-red .sp-p.bad,.ca-m .sp-p.bad{color:var(--rasp)}.ca-m .sp-p.ok{color:var(--ok)}
+.ca-rp{cursor:pointer}.ca-rp input{flex:none;width:18px;height:18px;accent-color:var(--mod)}
+.ca-ri .ca-rc{width:72px;flex:none;height:38px;padding:0 8px;border-radius:10px}
+.ca-opz{margin:6px 0 10px}
+.ca-carta.np .ca-r em,.ca-carta.np .ca-r i{display:none}
